@@ -51,6 +51,23 @@ async function assertUser(id: number) {
   if (!u) throw new ORPCError("BAD_REQUEST", { message: "Comercial inválido." });
 }
 
+async function deleteClients(ids: number[]) {
+  const uniqueIds = [...new Set(ids)];
+  return db.transaction(async (tx) => {
+    let deleted = 0;
+    for (let i = 0; i < uniqueIds.length; i += 100) {
+      const batch = uniqueIds.slice(i, i + 100);
+      await tx.delete(T.reports).where(inArray(T.reports.clientId, batch));
+      await tx.update(T.events).set({ clientId: null }).where(inArray(T.events.clientId, batch));
+      // Remove the attachment records before deleting the client, even if SQLite FK enforcement is off.
+      await tx.delete(T.clientPdfs).where(inArray(T.clientPdfs.clientId, batch));
+      const rows = await tx.delete(T.clients).where(inArray(T.clients.id, batch)).returning({ id: T.clients.id });
+      deleted += rows.length;
+    }
+    return { ok: true, deleted };
+  });
+}
+
 export const clients = {
   list: authed
     .input(
@@ -59,6 +76,7 @@ export const clients = {
         status: z.enum(STATUSES).nullable().default(null),
         service: z.enum(SERVICES).nullable().default(null),
         unassigned: z.boolean().optional(),
+        ownerId: z.number().int().positive().optional(),
         page: z.number().int().min(1).default(1),
       }),
     )
@@ -66,7 +84,10 @@ export const clients = {
       const conds: SQL[] = [];
       const scope = clientScope(context.user);
       if (scope) conds.push(scope);
-      if (context.user.role === "admin" && input.unassigned) conds.push(isNull(T.clients.ownerId));
+      if (context.user.role === "admin") {
+        if (input.unassigned) conds.push(isNull(T.clients.ownerId));
+        else if (input.ownerId !== undefined) conds.push(eq(T.clients.ownerId, input.ownerId));
+      }
       if (input.search) {
         const q = `%${input.search}%`;
         conds.push(
@@ -180,12 +201,12 @@ export const clients = {
       return { ok: true };
     }),
 
-  delete: adminOnly.input(z.object({ id: z.number().int() })).handler(async ({ input }) => {
-    await db.delete(T.reports).where(eq(T.reports.clientId, input.id));
-    await db.update(T.events).set({ clientId: null }).where(eq(T.events.clientId, input.id));
-    await db.delete(T.clients).where(eq(T.clients.id, input.id));
-    return { ok: true };
-  }),
+  delete: adminOnly.input(z.object({ id: z.number().int().positive() }))
+    .handler(({ input }) => deleteClients([input.id])),
+
+  deleteSelected: adminOnly.input(z.object({
+    ids: z.array(z.number().int().positive()).min(1, "Selecione pelo menos um cliente.").max(1000, "Selecione até 1000 clientes de cada vez."),
+  })).handler(({ input }) => deleteClients(input.ids)),
 
   assign: adminOnly
     .input(

@@ -8,6 +8,7 @@ export type ClientFilters = {
   service: Service | null;
   page: number;
   unassigned?: boolean;
+  ownerId?: number;
 };
 
 export function useClients(f: ClientFilters) {
@@ -48,6 +49,10 @@ export function useUpdateClient() {
 export function useDeleteClient() {
   const inv = useInv();
   return useMutation(orpc.clients.delete.mutationOptions({ onSuccess: inv }));
+}
+export function useDeleteSelectedClients() {
+  const inv = useInv();
+  return useMutation(orpc.clients.deleteSelected.mutationOptions({ onSuccess: inv }));
 }
 export function useAssignClients() {
   const inv = useInv();

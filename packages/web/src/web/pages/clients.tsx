@@ -8,7 +8,7 @@ import { ServiceChips, Spinner, StatusBadge } from "../components/status";
 import { useMe } from "../components/me";
 import { useFeedback } from "../components/feedback";
 import { ClientFormModal } from "../components/client-form";
-import { useAssignClients, useClients, useDeleteClient, type ClientFilters } from "../queries/clients";
+import { useAssignClients, useClients, useDeleteClient, useDeleteSelectedClients, type ClientFilters } from "../queries/clients";
 import { useUserOptions } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { SERVICES, SERVICE_LABEL, STATUSES, STATUS_LABEL, type ClientStatus, type Service } from "../../api/shared/constants";
@@ -19,23 +19,30 @@ export default function ClientsPage() {
   const { toast, confirm } = useFeedback();
   const [searchInput, setSearchInput] = useState("");
   const [params, setParams] = useSearchParams();
-  const unassigned = isAdmin && params.get("atribuicao") === "pendente";
+  const assignment = isAdmin ? params.get("atribuicao") ?? "" : "";
+  const ownerFilter = assignment === "pendente" || (/^[1-9]\d*$/.test(assignment) && Number.isSafeInteger(Number(assignment))) ? assignment : "";
   const [filters, setFilters] = useState<ClientFilters>({ search: "", status: null, service: null, page: 1 });
-  const setUnassigned = (enabled: boolean) => {
-    const next = new URLSearchParams(params);
-    if (enabled) next.set("atribuicao", "pendente");
-    else next.delete("atribuicao");
-    setSelected(new Set());
-    setFilters((f) => ({ ...f, page: 1 }));
-    setParams(next, { replace: true });
-  };
   const [openId, setOpenId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [assignTo, setAssignTo] = useState<string>("");
-  const list = useClients({ ...filters, unassigned });
+  const list = useClients({ ...filters, unassigned: ownerFilter === "pendente", ownerId: ownerFilter && ownerFilter !== "pendente" ? Number(ownerFilter) : undefined });
   const users = useUserOptions();
   const del = useDeleteClient();
+  const deleteSelected = useDeleteSelectedClients();
   const assign = useAssignClients();
+  const busy = del.isPending || deleteSelected.isPending || assign.isPending;
+  const stale = list.isPlaceholderData || searchInput.trim() !== filters.search || list.isError;
+  const setOwnerFilter = (value: string) => {
+    const next = new URLSearchParams(params);
+    if (value) next.set("atribuicao", value);
+    else next.delete("atribuicao");
+    setParams(next, { replace: true });
+  };
+
+  useEffect(() => {
+    setSelected(new Set());
+    setFilters((f) => f.page === 1 ? f : { ...f, page: 1 });
+  }, [ownerFilter]);
 
   // pesquisa com pequeno atraso; volta à página 1
   useEffect(() => {
@@ -88,6 +95,29 @@ export default function ClientsPage() {
     }
   };
 
+  const removeSelected = async () => {
+    const ids = [...selected];
+    if (!ids.length) return;
+    if (ids.length > 1000) return toast("Selecione até 1000 clientes de cada vez.", "error");
+    const ok = await confirm({
+      title: "Apagar clientes selecionados",
+      message: <>
+        Vai apagar definitivamente <b className="text-foreground">{ids.length} {ids.length === 1 ? "cliente" : "clientes"}</b>.
+        Os respetivos reports serão apagados e os eventos do calendário deixarão de estar associados. Esta ação não pode ser desfeita.
+      </>,
+      confirmLabel: "Confirmar eliminação",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      const { deleted } = await deleteSelected.mutateAsync({ ids });
+      setSelected(new Set());
+      toast(deleted === 0 ? "Os clientes selecionados já não existem." : deleted === 1 ? "1 cliente apagado." : `${deleted} clientes apagados.`);
+    } catch (e) {
+      toast(errorMessage(e), "error");
+    }
+  };
+
   const doAssign = async () => {
     if (!assignTo) return toast("Escolha o responsável.", "error");
     const target = users.data?.find((u) => u.id === Number(assignTo));
@@ -112,8 +142,12 @@ export default function ClientsPage() {
     }
   };
 
-  const setFilter = (patch: Partial<ClientFilters>) => setFilters((f) => ({ ...f, ...patch, page: 1 }));
-  const hasFilters = !!(filters.search || filters.status || filters.service || unassigned);
+  const setFilter = (patch: Partial<ClientFilters>) => {
+    setSelected(new Set());
+    setFilters((f) => ({ ...f, ...patch, page: 1 }));
+  };
+  const hasFilters = !!(searchInput || filters.status || filters.service || ownerFilter);
+  const selectedOnOtherPages = selected.size - pageIds.filter((id) => selected.has(id)).length;
 
   return (
     <>
@@ -127,20 +161,20 @@ export default function ClientsPage() {
         }
       />
 
-      <div className="card rise mb-4 flex flex-col gap-3 p-3 sm:flex-row sm:items-center" style={{ animationDelay: "60ms" }}>
-        <div className="relative flex-1">
+      <div className="card rise mb-4 flex flex-col gap-3 p-3 sm:flex-row sm:flex-wrap sm:items-center" style={{ animationDelay: "60ms" }}>
+        <div className="relative flex-1 sm:min-w-56">
           <Search className="absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <input aria-label="Pesquisar por nome, NIF, telefone ou email…"
             className="field pl-9"
             placeholder="Pesquisar por nome, NIF, telefone ou email…"
             value={searchInput}
-            onChange={(e) => setSearchInput(e.target.value)}
+            onChange={(e) => { setSearchInput(e.target.value); setSelected(new Set()); }}
           />
         </div>
-        <div className="grid grid-cols-2 gap-3 sm:flex">
+        <div className="flex flex-wrap gap-3">
           <select
             aria-label="Filtrar por estado"
-            className="field sm:w-44"
+            className="field w-auto max-w-full flex-1 sm:w-44 sm:flex-none"
             value={filters.status ?? ""}
             onChange={(e) => setFilter({ status: (e.target.value || null) as ClientStatus | null })}
           >
@@ -153,7 +187,7 @@ export default function ClientsPage() {
           </select>
           <select
             aria-label="Filtrar por serviço"
-            className="field sm:w-44"
+            className="field w-auto max-w-full flex-1 sm:w-44 sm:flex-none"
             value={filters.service ?? ""}
             onChange={(e) => setFilter({ service: (e.target.value || null) as Service | null })}
           >
@@ -164,19 +198,25 @@ export default function ClientsPage() {
               </option>
             ))}
           </select>
+          {isAdmin && (
+            <select aria-label="Filtrar por responsável" className="field w-full sm:w-52" value={ownerFilter}
+              onChange={(e) => setOwnerFilter(e.target.value)}>
+              <option value="">Todos os responsáveis</option>
+              <option value="pendente">Sem responsável</option>
+              {ownerFilter && ownerFilter !== "pendente" && !users.data?.some((u) => String(u.id) === ownerFilter) && (
+                <option value={ownerFilter}>{users.isLoading ? "A carregar responsável…" : "Responsável indisponível"}</option>
+              )}
+              {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          )}
         </div>
-        {isAdmin && (
-          <label className="flex shrink-0 items-center gap-2 px-1 text-sm font-medium">
-            <input type="checkbox" aria-label="Sem responsável" className="size-4 accent-[var(--primary)]" checked={unassigned} onChange={(e) => setUnassigned(e.target.checked)} />
-            Sem responsável
-          </label>
-        )}
         {hasFilters && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
-              if (unassigned) setUnassigned(false);
+              setOwnerFilter("");
+              setSelected(new Set());
               setSearchInput("");
               setFilters({ search: "", status: null, service: null, page: 1 });
             }}
@@ -189,10 +229,11 @@ export default function ClientsPage() {
       {isAdmin && selected.size > 0 && (
         <div className="rise mb-4 flex flex-col gap-3 rounded-xl border border-primary/40 bg-accent px-4 py-3 sm:flex-row sm:items-center">
           <span className="text-sm font-semibold text-accent-foreground">
-            {selected.size} cliente(s) selecionado(s)
+            {selected.size} {selected.size === 1 ? "cliente selecionado" : "clientes selecionados"}
+            {selectedOnOtherPages > 0 && <span className="block text-xs font-normal">{selectedOnOtherPages} noutras páginas</span>}
           </span>
           <div className="flex flex-1 flex-wrap items-center gap-2 sm:justify-end">
-            <select aria-label="Responsável" className="field h-9 w-auto min-w-48" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
+            <select aria-label="Responsável" className="field h-9 w-auto min-w-48" value={assignTo} disabled={busy || users.isLoading || users.isError} onChange={(e) => setAssignTo(e.target.value)}>
               <option value="">Escolher responsável…</option>
               {(users.data ?? []).map((u) => (
                 <option key={u.id} value={u.id}>
@@ -200,11 +241,14 @@ export default function ClientsPage() {
                 </option>
               ))}
             </select>
-            <Button size="sm" onClick={doAssign} disabled={assign.isPending}>
+            <Button size="sm" onClick={doAssign} disabled={busy || stale || !assignTo}>
               {assign.isPending ? <Spinner /> : <UserPlus />} Atribuir selecionados
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
-              Cancelar
+            <Button size="sm" variant="destructive" onClick={removeSelected} disabled={busy || stale}>
+              {deleteSelected.isPending ? <Spinner /> : <Trash2 />} Apagar selecionados
+            </Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setSelected(new Set())}>
+              Limpar seleção
             </Button>
           </div>
         </div>
@@ -236,7 +280,8 @@ export default function ClientsPage() {
                         className="size-4 accent-[var(--primary)]"
                         checked={allSelected}
                         onChange={toggleAll}
-                        aria-label="Selecionar todos"
+                        disabled={busy || stale}
+                        aria-label="Selecionar todos nesta página"
                       />
                     </th>
                   )}
@@ -260,6 +305,7 @@ export default function ClientsPage() {
                           type="checkbox"
                           className="size-4 accent-[var(--primary)]"
                           checked={selected.has(c.id)}
+                          disabled={busy || stale}
                           onChange={() => toggle(c.id)}
                           aria-label={`Selecionar ${c.name}`}
                         />
@@ -291,16 +337,17 @@ export default function ClientsPage() {
                       <StatusBadge status={c.status} />
                     </td>
                     {isAdmin && (
-                      <td className="px-4 py-3" aria-label="Comercial responsável">
+                      <td className="px-4 py-3" aria-label="Responsável">
                         <div className="flex items-center justify-between gap-2">
                           <span className={cn("text-sm", !c.ownerName && "italic text-muted-foreground")}>
-                            {c.ownerName ?? "Sem comercial"}
+                            {c.ownerName ?? "Sem responsável"}
                           </span>
                           <button
                             onClick={(e) => {
                               e.stopPropagation();
                               void remove(c);
                             }}
+                            disabled={busy || stale}
                             className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-red-600 hover:bg-red-500/10"
                           >
                             <Trash2 className="size-3.5" /> Apagar
@@ -323,7 +370,7 @@ export default function ClientsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={list.data.page <= 1}
+                disabled={busy || stale || list.data.page <= 1}
                 onClick={() => setFilters((f) => ({ ...f, page: Math.max(1, list.data!.page - 1) }))}
               >
                 <ChevronLeft /> Anterior
@@ -331,7 +378,7 @@ export default function ClientsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                disabled={list.data.page >= list.data.pages}
+                disabled={busy || stale || list.data.page >= list.data.pages}
                 onClick={() => setFilters((f) => ({ ...f, page: list.data!.page + 1 }))}
               >
                 Seguinte <ChevronRight />
