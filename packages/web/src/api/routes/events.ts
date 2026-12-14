@@ -5,7 +5,7 @@ import { db } from "../database";
 import * as T from "../database/schema";
 import { authed, withoutCallCenter } from "../middleware/auth";
 import type { SessionUser } from "../lib/session";
-import { CLIENT_CONTACT_TITLE } from "../shared/constants";
+import { contactAppointment, contactEventValues } from "../lib/contact-appointment";
 import { clientScope, getAccessibleClient } from "./clients";
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
@@ -122,21 +122,10 @@ export const events = {
   }),
 
   scheduleContact: authed
-    .input(z.object({
-      clientId: z.number().int().positive(),
-      date: z.iso.date("Data inválida."),
-      time: z.iso.time({ precision: -1, error: "Hora inválida." }),
-    }))
+    .input(contactAppointment.extend({ clientId: z.number().int().positive() }))
     .handler(async ({ input, context }) => {
       const client = await getAccessibleClient(context.user, input.clientId, { ownedOnly: true });
-      if (client.ownerId === null) {
-        throw new ORPCError("BAD_REQUEST", { message: "Atribua e guarde um responsável na ficha antes de marcar o contacto." });
-      }
-      const [event] = await db.insert(T.events).values({
-        ...input,
-        title: CLIENT_CONTACT_TITLE,
-        ownerId: client.ownerId,
-      }).returning({ id: T.events.id });
+      const [event] = await db.insert(T.events).values(contactEventValues(client, input)).returning({ id: T.events.id });
       return event!;
     }),
 

@@ -8,10 +8,11 @@ export function useCreateReport() {
   const qc = useQueryClient();
   return useMutation(
     orpc.reports.create.mutationOptions({
-      onSuccess: () =>
+      onSuccess: (_report, input) =>
         Promise.all([
           qc.invalidateQueries({ queryKey: orpc.reports.key() }),
           qc.invalidateQueries({ queryKey: orpc.clients.key() }),
+          ...(input.appointment ? [qc.invalidateQueries({ queryKey: orpc.events.key() })] : []),
         ]),
     }),
   );

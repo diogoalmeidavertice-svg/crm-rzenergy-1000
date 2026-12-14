@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { FileText, Send } from "lucide-react";
+import { CalendarPlus, FileText, Send } from "lucide-react";
+import { ContactAppointmentFields, type ContactAppointment } from "../components/contact-appointment-fields";
 import { PageHeader } from "../components/layout";
 import { Button } from "../components/ui/button";
 import { Spinner, StatusBadge } from "../components/status";
@@ -8,7 +9,7 @@ import { useFeedback } from "../components/feedback";
 import { useClientOptions } from "../queries/clients";
 import { useCreateReport, useReports } from "../queries/reports";
 import { errorMessage } from "../lib/api";
-import { formatDateTime } from "../lib/format";
+import { formatDateTime, formatLongDate, todayISO } from "../lib/format";
 import { STATUSES, type ClientStatus } from "../../api/shared/constants";
 
 export default function ReportPage() {
@@ -21,6 +22,7 @@ export default function ReportPage() {
   const [clientId, setClientId] = useState<string>("");
   const [status, setStatus] = useState<ClientStatus | "">("");
   const [text, setText] = useState("");
+  const [appointment, setAppointment] = useState<ContactAppointment | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
 
@@ -28,25 +30,34 @@ export default function ReportPage() {
     () => (clients.data ?? []).filter((c) => isAdmin ? true : c.ownerId === me.id),
     [clients.data, isAdmin, me.id],
   );
+  const selectedClient = clientList.find((x) => String(x.id) === clientId);
+  const canSchedule = !!selectedClient && selectedClient.ownerId !== null;
 
   const pickClient = (id: string) => {
     setClientId(id);
     const c = clientList.find((x) => String(x.id) === id);
     if (c) setStatus(c.status as ClientStatus);
+    setAppointment(null);
+    setError(null);
   };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (create.isPending) return;
     setError(null);
     if (!clientId) return setError("Escolha o cliente.");
     if (!status) return setError("Escolha o estado do cliente.");
     if (!text.trim()) return setError("Escreva o texto do report.");
+    if (appointment && !canSchedule) return setError("Atribua um responsável ao cliente ou desative o agendamento.");
     try {
-      await create.mutateAsync({ clientId: Number(clientId), status, text });
-      toast("Report guardado. O estado do cliente foi atualizado.");
+      await create.mutateAsync({ clientId: Number(clientId), status, text, appointment: appointment ?? undefined });
+      toast(appointment
+        ? `Report guardado. Contacto marcado para ${formatLongDate(appointment.date)}, às ${appointment.time}.`
+        : "Report guardado. O estado do cliente foi atualizado.");
       setText("");
       setClientId("");
       setStatus("");
+      setAppointment(null);
     } catch (err) {
       setError(errorMessage(err));
     }
@@ -73,7 +84,7 @@ export default function ReportPage() {
             </h2>
             <div>
               <label className="label" htmlFor="report-f1">Cliente *</label>
-              <select aria-label="Cliente" id="report-f1" className="field" value={clientId} onChange={(e) => pickClient(e.target.value)} disabled={clients.isLoading}>
+              <select aria-label="Cliente" id="report-f1" className="field" value={clientId} onChange={(e) => pickClient(e.target.value)} disabled={clients.isLoading || create.isPending}>
                 <option value="">{clients.isLoading ? "A carregar…" : "Escolher cliente…"}</option>
                 {clientList.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -85,13 +96,14 @@ export default function ReportPage() {
                 <p className="mt-1.5 text-xs text-muted-foreground">Ainda não tem clientes atribuídos.</p>
               )}
             </div>
-            <div>
-              <label className="label" htmlFor="report-f2">Estado do cliente *</label>
+            <fieldset className="min-w-0">
+              <legend className="label">Estado do cliente *</legend>
               <div className="grid grid-cols-2 gap-2">
                 {STATUSES.map((s) => (
                   <button
                     type="button"
                     key={s}
+                    disabled={create.isPending}
                     onClick={() => setStatus(s)}
                     className={`flex h-10 items-center justify-center rounded-lg border text-xs font-semibold transition ${status === s ? "border-primary bg-primary/10 ring-2 ring-primary/20" : "border-input hover:bg-muted"}`}
                     aria-pressed={status === s}
@@ -100,24 +112,46 @@ export default function ReportPage() {
                   </button>
                 ))}
               </div>
-            </div>
+            </fieldset>
             <div>
-              <p className="label">Report *</p>
-              <textarea aria-label="Estado do cliente" id="report-f2"
+              <label className="label" htmlFor="report-f2">Report *</label>
+              <textarea aria-label="Report" id="report-f2"
                 className="field"
                 rows={6}
                 value={text}
+                disabled={create.isPending}
                 onChange={(e) => setText(e.target.value)}
                 placeholder="Contacto feito, proposta apresentada, próximos passos…"
               />
+            </div>
+            <div className="space-y-3 rounded-lg border border-border bg-muted/40 p-3">
+              <label className="flex items-center gap-2 text-sm font-semibold">
+                <input
+                  type="checkbox"
+                  aria-label="Agendar próximo contacto"
+                  checked={!!appointment}
+                  disabled={create.isPending || (!canSchedule && !appointment)}
+                  onChange={(e) => {
+                    setError(null);
+                    setAppointment(e.target.checked ? { date: todayISO(), time: "" } : null);
+                  }}
+                  className="size-4 shrink-0 accent-primary"
+                />
+                <CalendarPlus aria-hidden="true" className="size-4 shrink-0 text-primary" />
+                Agendar próximo contacto
+              </label>
+              {selectedClient && !canSchedule && (
+                <p className="text-xs text-muted-foreground">O cliente precisa de um responsável para marcar um contacto.</p>
+              )}
+              {appointment && <ContactAppointmentFields value={appointment} onChange={setAppointment} disabled={create.isPending} />}
             </div>
             {error && (
               <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-700 dark:text-red-300">
                 {error}
               </div>
             )}
-            <Button type="submit" className="h-10 w-full" disabled={create.isPending}>
-              {create.isPending ? <Spinner /> : <Send />} Submeter report
+            <Button type="submit" className="h-10 w-full" disabled={create.isPending || (!!appointment && !canSchedule)}>
+              {create.isPending ? <Spinner /> : <Send />} {appointment ? "Submeter report e agendar" : "Submeter report"}
             </Button>
           </div>
         </form>

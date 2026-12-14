@@ -3,6 +3,7 @@ import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
+import { contactAppointment, contactEventValues } from "../lib/contact-appointment";
 import { authed } from "../middleware/auth";
 import { STATUSES } from "../shared/constants";
 import { clientOwnerScope, getAccessibleClient } from "./clients";
@@ -35,6 +36,7 @@ export const reports = {
         clientId: z.number({ error: "Escolha o cliente." }).int(),
         status: z.enum(STATUSES, { error: "Estado inválido." }),
         text: z.string().trim().min(1, "Escreva o texto do report.").max(10000),
+        appointment: contactAppointment.optional(),
       }),
     )
     .handler(async ({ input, context }) => {
@@ -44,8 +46,11 @@ export const reports = {
           .update(T.clients)
           .set({ status: input.status, updatedAt: new Date() })
           .where(and(eq(T.clients.id, c.id), clientOwnerScope(context.user)))
-          .returning({ id: T.clients.id });
+          .returning({ id: T.clients.id, ownerId: T.clients.ownerId });
         if (!updated) throw new ORPCError("FORBIDDEN", { message: "Sem acesso a este cliente." });
+        if (input.appointment) {
+          await tx.insert(T.events).values(contactEventValues(updated, input.appointment));
+        }
         const [r] = await tx
           .insert(T.reports)
           .values({
