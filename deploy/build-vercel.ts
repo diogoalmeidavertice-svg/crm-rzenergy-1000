@@ -28,6 +28,7 @@ if (!bundle.success) throw new AggregateError(bundle.logs, "Não foi possível c
 await writeFile(`${func}/.vc-config.json`, JSON.stringify({
   runtime: "nodejs26.x",
   handler: "index.mjs",
+  maxDuration: 120,
   launcherType: "Nodejs",
 }));
 await writeFile(`${output}/config.json`, JSON.stringify({

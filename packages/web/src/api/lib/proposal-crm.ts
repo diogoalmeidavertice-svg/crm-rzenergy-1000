@@ -73,42 +73,60 @@ export async function submitProposal(
   } else {
     headers["Content-Type"] = "application/json";
   }
-  const signal = AbortSignal.timeout(files.length ? 30_000 : 10_000);
-  let response: Response;
-  try {
-    response = await fetch(endpoint, { method: "POST", redirect: "manual", signal, headers, body });
-  } catch {
-    throw failed(signal.aborted ? "timeout" : "network", signal.aborted
-      ? "O CRM de propostas demorou demasiado a responder. Confirme no destino se o pedido foi criado antes de repetir."
-      : "Não foi possível estabelecer ligação ao CRM de propostas.");
+  const timeouts = files.length ? [35_000, 45_000] : [20_000, 30_000];
+  for (const [index, timeout] of timeouts.entries()) {
+    const signal = AbortSignal.timeout(timeout);
+    let result;
+    try {
+      const response = await fetch(endpoint, { method: "POST", redirect: "manual", signal, headers, body });
+      const text = response.ok ? await response.text() : undefined;
+      if (!response.ok) await response.body?.cancel().catch(() => undefined);
+      result = { status: response.status, ok: response.ok, text };
+    } catch {
+      // O destino pode ter gravado o pedido antes de a ligação cair. Reutilizar
+      // a mesma chave e o mesmo corpo permite recuperar a confirmação.
+      if (index === 0) {
+        console.warn("[proposal-crm] retry", { reason: signal.aborted ? "timeout" : "network", attemptId });
+        continue;
+      }
+      throw failed(signal.aborted ? "timeout" : "network", signal.aborted
+        ? "O CRM de propostas demorou demasiado a responder. Confirme no destino se o pedido foi criado antes de repetir."
+        : "A ligação ao CRM de propostas foi interrompida. Confirme no destino se o pedido foi criado antes de repetir.");
+    }
+    return confirmProposal(result);
   }
+  throw failed("network", "Não foi possível obter a confirmação do CRM de propostas.");
 
-  const status = response.status;
-  if (!response.ok) {
-    const message = status === 415 && files.length
-      ? "O Greencom ainda não aceita anexos PDF. O pedido não foi enviado. Peça ao administrador para atualizar o Greencom."
-      : status === 409 && files.length
-        ? "Os PDFs deste reenvio não correspondem ao pedido anterior. Confirme no Greencom se o pedido anterior foi criado."
-        : status >= 300 && status < 400
-      ? "O endereço configurado redireciona para outra página. Use o endereço direto da API de propostas."
-      : status === 401 || status === 403
-        ? "O CRM de propostas recusou a autenticação. Peça ao administrador para verificar a configuração."
-        : status === 404 || status === 405
-          ? "O CRM de propostas não disponibiliza a operação de envio neste endereço. Peça ao administrador para verificar o endpoint."
-          : status === 400 || status === 422
-            ? "O CRM de propostas rejeitou os dados do pedido. Peça ao administrador para verificar os campos exigidos pelo destino."
-            : `O CRM de propostas não confirmou o pedido (HTTP ${status}). Confirme no destino se foi criado antes de repetir.`;
-    throw failed("http", message, status);
+  function confirmProposal({ status, ok, text }: { status: number; ok: boolean; text?: string }) {
+    if (!ok) {
+      const message = status === 415 && files.length
+        ? "O Greencom ainda não aceita anexos PDF. O pedido não foi enviado. Peça ao administrador para atualizar o Greencom."
+        : status === 409 && files.length
+          ? "Os PDFs deste reenvio não correspondem ao pedido anterior. Confirme no Greencom se o pedido anterior foi criado."
+          : status === 413
+            ? "O Greencom rejeitou o pedido por exceder o limite de tamanho. Reduza o tamanho total dos PDFs e tente novamente."
+          : status >= 300 && status < 400
+        ? "O endereço configurado redireciona para outra página. Use o endereço direto da API de propostas."
+        : status === 401 || status === 403
+          ? "O CRM de propostas recusou a autenticação. Peça ao administrador para verificar a configuração."
+          : status === 404 || status === 405
+            ? "O CRM de propostas não disponibiliza a operação de envio neste endereço. Peça ao administrador para verificar o endpoint."
+            : status === 400 || status === 422
+              ? "O CRM de propostas rejeitou os dados do pedido. Peça ao administrador para verificar os campos exigidos pelo destino."
+              : `O CRM de propostas não confirmou o pedido (HTTP ${status}). Confirme no destino se foi criado antes de repetir.`;
+      throw failed("http", message, status);
+    }
+
+    let json: unknown;
+    try { json = JSON.parse(text ?? ""); } catch { /* Validação abaixo. */ }
+    const parsed = responseSchema.safeParse(json);
+    if (!parsed.success)
+      throw failed("response_format", "O CRM de propostas respondeu sem o identificador ou a ligação esperados. Confirme no destino se o pedido foi criado antes de repetir.", status);
+    if (files.length && parsed.data.attachmentCount !== files.length)
+      throw failed("attachment_confirmation", "O Greencom não confirmou todos os PDFs. Verifique o pedido no destino antes de repetir.", status);
+    const url = new URL(parsed.data.url);
+    if (url.protocol !== "https:" || url.origin !== endpoint.origin || url.username || url.password)
+      throw failed("response_url", "O CRM de propostas devolveu uma ligação que não pertence ao endereço autorizado. Confirme o pedido no CRM de destino.", status);
+    return { requestId: parsed.data.id, requestUrl: url.href };
   }
-
-  const json = await response.json().catch(() => undefined);
-  const parsed = responseSchema.safeParse(json);
-  if (!parsed.success)
-    throw failed("response_format", "O CRM de propostas respondeu sem o identificador ou a ligação esperados. Confirme no destino se o pedido foi criado antes de repetir.", status);
-  if (files.length && parsed.data.attachmentCount !== files.length)
-    throw failed("attachment_confirmation", "O Greencom não confirmou todos os PDFs. Verifique o pedido no destino antes de repetir.", status);
-  const url = new URL(parsed.data.url);
-  if (url.protocol !== "https:" || url.origin !== endpoint.origin || url.username || url.password)
-    throw failed("response_url", "O CRM de propostas devolveu uma ligação que não pertence ao endereço autorizado. Confirme o pedido no CRM de destino.", status);
-  return { requestId: parsed.data.id, requestUrl: url.href };
 }

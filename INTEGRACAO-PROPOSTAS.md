@@ -46,7 +46,7 @@ O Greencom gera a ligação a partir de `WEBSITE_URL`. O RZEnergy só aceita uma
 2. Reiniciar ou republicar a aplicação no ambiente onde a integração será usada. Sem configuração, o botão fica visível mas desativado. A indicação no botão verifica a presença de configuração, não a disponibilidade do sistema remoto.
 3. Testar com uma ficha fictícia atribuída ao utilizador que faz o envio. Depois de confirmar, abrir **Pedidos de propostas** com uma conta de Administrador no Greencom e verificar se aparece o pedido. Se o envio der erro depois de chegar ao Greencom, verificar a lista antes de repetir; a chave é reutilizada apenas enquanto a mesma ficha estiver aberta no RZEnergy.
 
-O RZEnergy limita a espera da resposta do Greencom a 10 segundos sem PDFs e a 30 segundos com PDFs, sem seguir redirecionamentos. Se não for possível confirmar a criação, a ficha mostra um erro em vez da mensagem de sucesso.
+O RZEnergy espera até 20 segundos sem PDFs e até 35 segundos com PDFs. Se a ligação cair ou expirar, repete uma única vez com o mesmo corpo e `Idempotency-Key` (até mais 30 segundos sem PDFs ou 45 segundos com PDFs). Não segue redirecionamentos nem repete rejeições HTTP. Se não for possível confirmar a criação, a ficha mostra um erro em vez da mensagem de sucesso.
 
 ## Anexos PDF
 
