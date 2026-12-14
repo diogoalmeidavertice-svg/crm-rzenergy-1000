@@ -1,0 +1,16 @@
+{
+  "id": "/",
+  "name": "RZEnergy CRM",
+  "short_name": "RZEnergy",
+  "description": "Clientes, calendário e reports da equipa comercial RZEnergy.",
+  "lang": "pt-PT",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "theme_color": "#0d1a1c",
+  "background_color": "#f6f8f8",
+  "icons": [
+    { "src": "/brand/rzenergy-app-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/brand/rzenergy-app-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -38,3 +38,13 @@ Ao atualizar uma instalação existente, corra `bun run db:push` antes de dispon
 - O **Root Directory** do projeto Vercel deve ser a **raiz do repositório** (`.`), não `packages/web`. A configuração `vercel.json` compila o Vite e executa `deploy/build-vercel.ts` para publicar as páginas e a API Hono como uma única função Node.js. Um deploy apenas de `dist` não inclui a API.
 - Em **Settings → Environment Variables → Production**, configure `DATABASE_URL` e `DATABASE_AUTH_TOKEN` para a base Turso/libSQL existente (não use um ficheiro SQLite local em Vercel), e `JWT_SECRET` (ou `BETTER_AUTH_SECRET`). Para manter o envio e anexos, configure também `PROPOSAL_CRM_ENDPOINT`, `PROPOSAL_CRM_TOKEN`, `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` e `WEBSITE_URL`. Não envie `.env` para o GitHub. Garanta que a base já tem o esquema e a migração de anexos antes de ativar o ambiente; ver `INTEGRACAO-PROPOSTAS.md`.
 - Volte a publicar após alterar as definições. Verifique `/api/health` (deve devolver `{ "status": "ok" }`), depois abra `/clientes` e inicie sessão. Para PDFs, autorize a origem da Vercel no CORS do bucket RZEnergy e mantenha o Greencom atualizado. Se o Greencom também estiver na Vercel, o limite normal de entrada de 4,5 MB por função pode rejeitar pedidos com vários PDFs; verifique o limite do projeto Greencom.
+
+## Instalar o CRM como aplicação (PWA)
+
+Abra [RZEnergy CRM](https://crm-rzenergy-1000.vercel.app/) diretamente no navegador.
+
+- **Android (Chrome):** menu ⋮ → **Adicionar ao ecrã principal** → **Instalar**.
+- **iPhone (Safari):** **Partilhar** → **Adicionar ao ecrã principal** → ative **Abrir como app web**, se aparecer → **Adicionar**.
+- **Windows (Edge ou Chrome):** use o ícone de instalação da barra de endereços. No Edge também pode usar **⋯ → Aplicações → Instalar este site como uma aplicação**.
+
+A aplicação abre numa janela própria e usa a mesma conta e base de dados do site. Precisa de Internet; não guarda fichas, PDFs nem operações na cache da PWA.
