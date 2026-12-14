@@ -1,0 +1,112 @@
+import { ORPCError } from "@orpc/server";
+import bcrypt from "bcryptjs";
+import { asc, count, eq, isNotNull } from "drizzle-orm";
+import { z } from "zod";
+import { db } from "../database";
+import * as T from "../database/schema";
+import { adminOnly, authed } from "../middleware/auth";
+import { ROLES } from "../shared/constants";
+
+const usernameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3, "O utilizador deve ter pelo menos 3 caracteres.")
+  .regex(/^[a-z0-9._-]+$/, "O utilizador só pode ter letras, números, . _ -");
+const passwordSchema = z.string().min(6, "A palavra-passe deve ter pelo menos 6 caracteres.");
+
+export const users = {
+  /** Lista para seletores. Comercial só recebe o próprio. */
+  options: authed.handler(async ({ context }) => {
+    if (context.user.role === "comercial")
+      return [{ id: context.user.id, name: context.user.name, role: context.user.role }];
+    return db
+      .select({ id: T.users.id, name: T.users.name, role: T.users.role })
+      .from(T.users)
+      .orderBy(asc(T.users.name));
+  }),
+
+  list: adminOnly.handler(async () => {
+    const rows = await db
+      .select({
+        id: T.users.id,
+        name: T.users.name,
+        username: T.users.username,
+        role: T.users.role,
+        createdAt: T.users.createdAt,
+      })
+      .from(T.users)
+      .orderBy(asc(T.users.name));
+    const counts = await db
+      .select({ ownerId: T.clients.ownerId, n: count() })
+      .from(T.clients)
+      .where(isNotNull(T.clients.ownerId))
+      .groupBy(T.clients.ownerId);
+    const map = new Map(counts.map((c) => [c.ownerId, c.n]));
+    return rows.map((r) => ({ ...r, clientCount: map.get(r.id) ?? 0 }));
+  }),
+
+  create: adminOnly
+    .input(
+      z.object({
+        name: z.string().trim().min(1, "Indique o nome."),
+        username: usernameSchema,
+        password: passwordSchema,
+        role: z.enum(ROLES),
+      }),
+    )
+    .handler(async ({ input }) => {
+      const [exists] = await db
+        .select({ id: T.users.id })
+        .from(T.users)
+        .where(eq(T.users.username, input.username));
+      if (exists)
+        throw new ORPCError("CONFLICT", { message: "Já existe um utilizador com esse nome." });
+      const passwordHash = await bcrypt.hash(input.password, 10);
+      const [u] = await db
+        .insert(T.users)
+        .values({ name: input.name, username: input.username, passwordHash, role: input.role })
+        .returning({ id: T.users.id });
+      return u!;
+    }),
+
+  resetPassword: adminOnly
+    .input(z.object({ id: z.number().int(), password: passwordSchema }))
+    .handler(async ({ input }) => {
+      const passwordHash = await bcrypt.hash(input.password, 10);
+      const r = await db
+        .update(T.users)
+        .set({ passwordHash })
+        .where(eq(T.users.id, input.id))
+        .returning({ id: T.users.id });
+      if (!r.length) throw new ORPCError("NOT_FOUND", { message: "Utilizador não encontrado." });
+      return { ok: true };
+    }),
+
+  delete: adminOnly
+    .input(z.object({ id: z.number().int() }))
+    .handler(async ({ input, context }) => {
+      if (input.id === context.user.id)
+        throw new ORPCError("BAD_REQUEST", { message: "Não pode apagar a sua própria conta." });
+      await db.update(T.clients).set({ ownerId: null }).where(eq(T.clients.ownerId, input.id));
+      await db.delete(T.events).where(eq(T.events.ownerId, input.id));
+      await db.delete(T.users).where(eq(T.users.id, input.id));
+      return { ok: true };
+    }),
+
+  transferClients: adminOnly
+    .input(z.object({ fromId: z.number().int(), toId: z.number().int() }))
+    .handler(async ({ input }) => {
+      if (input.fromId === input.toId)
+        throw new ORPCError("BAD_REQUEST", { message: "Escolha comerciais diferentes." });
+      const [to] = await db.select({ id: T.users.id }).from(T.users).where(eq(T.users.id, input.toId));
+      if (!to)
+        throw new ORPCError("NOT_FOUND", { message: "Comercial de destino não encontrado." });
+      const moved = await db
+        .update(T.clients)
+        .set({ ownerId: input.toId, updatedAt: new Date() })
+        .where(eq(T.clients.ownerId, input.fromId))
+        .returning({ id: T.clients.id });
+      return { moved: moved.length };
+    }),
+};

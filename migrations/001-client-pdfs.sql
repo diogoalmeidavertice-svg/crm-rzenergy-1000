@@ -1,0 +1,9 @@
+CREATE TABLE IF NOT EXISTS client_pdfs (
+  id TEXT PRIMARY KEY NOT NULL,
+  client_id INTEGER NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  slot INTEGER NOT NULL CHECK (slot BETWEEN 1 AND 3),
+  name TEXT NOT NULL,
+  size INTEGER NOT NULL CHECK (size BETWEEN 5 AND 2097152),
+  object_key TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS client_pdfs_slot ON client_pdfs(client_id, slot);

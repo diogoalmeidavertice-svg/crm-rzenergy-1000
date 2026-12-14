@@ -1,0 +1,81 @@
+import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+
+import { ROLES } from "../shared/constants";
+
+export const users = sqliteTable("users", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull(),
+  username: text("username").notNull().unique(),
+  passwordHash: text("password_hash").notNull(),
+  role: text("role", { enum: ROLES }).notNull().default("comercial"),
+  createdAt: integer("created_at", { mode: "timestamp" })
+    .notNull()
+    .$defaultFn(() => new Date()),
+});
+
+export const clients = sqliteTable(
+  "clients",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    name: text("name").notNull(),
+    nif: text("nif").notNull().default(""),
+    phone: text("phone").notNull().default(""),
+    email: text("email").notNull().default(""),
+    address: text("address").notNull().default(""),
+    services: text("services").notNull().default(""),
+    consumption: text("consumption").notNull().default(""),
+    status: text("status").notNull().default("em_espera"),
+    ownerId: integer("owner_id"),
+    createdById: integer("created_by_id"),
+    notes: text("notes").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [index("clients_owner_idx").on(t.ownerId), index("clients_creator_idx").on(t.createdById)],
+);
+
+export const events = sqliteTable(
+  "events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    title: text("title").notNull(),
+    date: text("date").notNull(),
+    time: text("time").notNull().default(""),
+    clientId: integer("client_id"),
+    ownerId: integer("owner_id").notNull(),
+    notes: text("notes").notNull().default(""),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [index("events_owner_idx").on(t.ownerId), index("events_date_idx").on(t.date)],
+);
+
+export const reports = sqliteTable(
+  "reports",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    clientId: integer("client_id").notNull(),
+    authorId: integer("author_id"),
+    authorName: text("author_name").notNull(),
+    status: text("status").notNull(),
+    text: text("text").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .$defaultFn(() => new Date()),
+  },
+  (t) => [index("reports_client_idx").on(t.clientId), index("reports_author_idx").on(t.authorId)],
+);
+
+export const clientPdfs = sqliteTable("client_pdfs", {
+  id: text("id").primaryKey(),
+  clientId: integer("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  slot: integer("slot").notNull(),
+  name: text("name").notNull(),
+  size: integer("size").notNull(),
+  objectKey: text("object_key"),
+}, (t) => [uniqueIndex("client_pdfs_slot").on(t.clientId, t.slot)]);

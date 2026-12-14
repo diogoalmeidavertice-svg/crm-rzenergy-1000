@@ -1,0 +1,50 @@
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { orpc } from "../lib/api";
+import type { ClientStatus, Service } from "../../api/shared/constants";
+
+export type ClientFilters = {
+  search: string;
+  status: ClientStatus | null;
+  service: Service | null;
+  page: number;
+};
+
+export function useClients(f: ClientFilters) {
+  return useQuery(
+    orpc.clients.list.queryOptions({ input: f, placeholderData: keepPreviousData }),
+  );
+}
+export function useClientOptions() {
+  return useQuery(orpc.clients.options.queryOptions());
+}
+export function useClient(id: number | null) {
+  return useQuery(
+    orpc.clients.get.queryOptions({ input: { id: id ?? 0 }, enabled: !!id && id > 0 }),
+  );
+}
+function useInv() {
+  const qc = useQueryClient();
+  return () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: orpc.clients.key() }),
+      qc.invalidateQueries({ queryKey: orpc.events.key() }),
+      qc.invalidateQueries({ queryKey: orpc.reports.key() }),
+      qc.invalidateQueries({ queryKey: orpc.users.key() }),
+    ]);
+}
+export function useCreateClient() {
+  const inv = useInv();
+  return useMutation(orpc.clients.create.mutationOptions({ onSuccess: inv }));
+}
+export function useUpdateClient() {
+  const inv = useInv();
+  return useMutation(orpc.clients.update.mutationOptions({ onSuccess: inv }));
+}
+export function useDeleteClient() {
+  const inv = useInv();
+  return useMutation(orpc.clients.delete.mutationOptions({ onSuccess: inv }));
+}
+export function useAssignClients() {
+  const inv = useInv();
+  return useMutation(orpc.clients.assign.mutationOptions({ onSuccess: inv }));
+}
