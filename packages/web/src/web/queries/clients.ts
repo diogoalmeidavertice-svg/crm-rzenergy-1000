@@ -36,7 +36,10 @@ function useInv() {
 }
 export function useImportClients() {
   const inv = useInv();
-  return useMutation(orpc.clientImport.import.mutationOptions({ onSuccess: inv }));
+  const qc = useQueryClient();
+  return useMutation(orpc.clientImport.import.mutationOptions({ onSuccess: () => Promise.all([
+    inv(), qc.invalidateQueries({ queryKey: orpc.dashboard.key() }),
+  ]) }));
 }
 export function useCreateClient() {
   const inv = useInv();

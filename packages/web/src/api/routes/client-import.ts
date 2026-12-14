@@ -1,10 +1,10 @@
 import { ORPCError } from "@orpc/server";
-import { eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import { clients, users } from "../database/schema";
 import { adminOnly } from "../middleware/auth";
-import { IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importRow, type ImportRow } from "../shared/client-import";
+import { IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importRow, type ImportRow } from "../shared/client-import";
 
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 const identifier = (value: string) => normalize(value).replace(/[\s.()-]+/g, "");
@@ -18,17 +18,50 @@ function keysFor(row: Pick<ImportRow, "name" | "nif" | "email" | "phone" | "addr
 export const clientImport = {
   import: adminOnly.input(z.object({
     rows: z.array(importRow).min(1).max(IMPORT_MAX_ROWS),
-    ownerId: z.number().int().positive().nullable(),
+    ownerId: z.number().int().positive().nullable().optional(),
+    allocation: importAllocation.optional(),
   })).handler(async ({ input, context }) => {
     if (new TextEncoder().encode(JSON.stringify(input)).byteLength > IMPORT_MAX_BYTES)
       throw new ORPCError("BAD_REQUEST", { message: "Os dados excedem 2 MB. Divida o Excel por ficheiros menores." });
 
+    const allocation = input.allocation ?? { mode: "all", ownerId: input.ownerId ?? null };
+    const lines = new Set(input.rows.map(({ line }) => line));
+    if (lines.size !== input.rows.length)
+      throw new ORPCError("BAD_REQUEST", { message: "O ficheiro contém números de linha repetidos." });
+    const manual = new Map<number, number>();
+    const ownerIds = new Set<number>();
+    if (allocation.mode === "all" && allocation.ownerId !== null) ownerIds.add(allocation.ownerId);
+    if (allocation.mode === "manual") {
+      for (const { line, ownerId } of allocation.assignments) {
+        if (!lines.has(line) || manual.has(line))
+          throw new ORPCError("BAD_REQUEST", { message: "A seleção contém linhas inválidas ou repetidas." });
+        manual.set(line, ownerId);
+        ownerIds.add(ownerId);
+      }
+    }
+    if (allocation.mode === "quantity") {
+      let requested = 0;
+      for (const quota of allocation.quotas) {
+        if (ownerIds.has(quota.ownerId))
+          throw new ORPCError("BAD_REQUEST", { message: "Indique apenas uma quantidade por responsável." });
+        ownerIds.add(quota.ownerId);
+        requested += quota.count;
+      }
+      if (requested > input.rows.length)
+        throw new ORPCError("BAD_REQUEST", { message: "As quantidades ultrapassam o número de clientes no ficheiro." });
+    }
+
     // Keep duplicate checking and writes in one transaction, including concurrent imports.
     return db.transaction(async (tx) => {
-      if (input.ownerId !== null) {
-        const [owner] = await tx.select({ id: users.id }).from(users).where(eq(users.id, input.ownerId));
-        if (!owner) throw new ORPCError("BAD_REQUEST", { message: "O responsável selecionado já não está disponível." });
+      const ownerNames = new Map<number, string>();
+      const ids = [...ownerIds];
+      for (let i = 0; i < ids.length; i += 100) {
+        const available = await tx.select({ id: users.id, name: users.name }).from(users)
+          .where(and(eq(users.active, true), inArray(users.id, ids.slice(i, i + 100))));
+        for (const { id, name } of available) ownerNames.set(id, name);
       }
+      if (ownerNames.size !== ids.length)
+        throw new ORPCError("BAD_REQUEST", { message: "Um dos responsáveis selecionados já não está disponível." });
       const existing = await tx.select({
         name: clients.name, nif: clients.nif, phone: clients.phone, email: clients.email,
         address: clients.address, cpe: clients.cpe, cui: clients.cui,
@@ -36,7 +69,12 @@ export const clientImport = {
       const seen = new Set(existing.flatMap(keysFor));
       const values: (typeof clients.$inferInsert)[] = [];
       const duplicates: number[] = [];
-      for (const { line, ...row } of input.rows) {
+      const quotas = allocation.mode === "quantity" ? allocation.quotas : [];
+      let quotaIndex = 0;
+      let remaining = quotas[0]?.count ?? 0;
+      let unassigned = 0;
+      const assigned = new Map<number, number>();
+      for (const { line, ...row } of [...input.rows].sort((a, b) => a.line - b.line)) {
         const keys = keysFor(row);
         if (keys.some((key) => seen.has(key))) {
           duplicates.push(line);
@@ -44,12 +82,23 @@ export const clientImport = {
         }
         keys.forEach((key) => seen.add(key));
         const services = [row.cpe && "eletricidade", row.cui && "gas"].filter(Boolean).join(",");
-        values.push({ ...row, services, ownerId: input.ownerId, createdById: context.user.id });
+        let ownerId = allocation.mode === "all" ? allocation.ownerId : manual.get(line) ?? null;
+        if (quotaIndex < quotas.length) {
+          ownerId = quotas[quotaIndex].ownerId;
+          if (--remaining === 0) remaining = quotas[++quotaIndex]?.count ?? 0;
+        }
+        if (ownerId === null) unassigned++;
+        else assigned.set(ownerId, (assigned.get(ownerId) ?? 0) + 1);
+        values.push({ ...row, services, ownerId, createdById: context.user.id });
       }
       for (let i = 0; i < values.length; i += 40) {
         await tx.insert(clients).values(values.slice(i, i + 40));
       }
-      return { imported: values.length, duplicates, ownerId: input.ownerId };
+      return {
+        imported: values.length, duplicates, unassigned,
+        ownerId: allocation.mode === "all" ? allocation.ownerId : null,
+        assigned: ids.map((ownerId) => ({ ownerId, name: ownerNames.get(ownerId)!, count: assigned.get(ownerId) ?? 0 })),
+      };
     });
   }),
 };

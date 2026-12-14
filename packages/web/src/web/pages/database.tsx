@@ -1,29 +1,65 @@
 import { useState } from "react";
-import { ArrowRight, Download, FileSpreadsheet, Upload } from "lucide-react";
+import { ArrowRight, Download, FileSpreadsheet, Plus, Upload, X } from "lucide-react";
 import { Link } from "wouter";
 import { PageHeader } from "../components/layout";
 import { Spinner } from "../components/status";
 import { Button } from "../components/ui/button";
 import { useImportClients } from "../queries/clients";
-import { useUserOptions } from "../queries/users";
+import { useUsers } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { readClientExcel } from "../lib/client-excel";
 import { ROLE_LABEL } from "../../api/shared/constants";
-import { IMPORT_COLUMNS, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importColumns } from "../../api/shared/client-import";
+import { IMPORT_COLUMNS, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importColumns, type ImportAllocation } from "../../api/shared/client-import";
 
 const pendingUrl = "/clientes?atribuicao=pendente";
-const previewLimit = 12;
+type Quota = { key: number; owner: string; count: string };
 
 export default function DatabasePage() {
-  const users = useUserOptions();
+  const users = useUsers();
   const importer = useImportClients();
   const [owner, setOwner] = useState("");
+  const [mode, setMode] = useState<ImportAllocation["mode"]>("all");
+  const [quotas, setQuotas] = useState<Quota[]>([]);
+  const [selected, setSelected] = useState(new Set<number>());
+  const [manual, setManual] = useState(new Map<number, number>());
+  const [groupOwner, setGroupOwner] = useState("");
   const [fileName, setFileName] = useState("");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof readClientExcel>> | null>(null);
   const busy = reading || importer.isPending;
   const result = importer.data;
+  const rows = preview?.rows ?? [];
+  const team = (users.data ?? []).filter((u) => u.active);
+  const names = new Map(team.map((u) => [u.id, u.name]));
+  const quotaTotal = quotas.reduce((total, q) => total + (Number(q.count) || 0), 0);
+  const quotaOverflow = quotaTotal > rows.length;
+  const quotaInvalid = quotas.some((q) => !q.owner || !names.has(Number(q.owner)) || !Number.isInteger(Number(q.count)) || Number(q.count) < 1);
+  const invalidOwner = mode === "all" ? !!owner && !names.has(Number(owner)) : mode === "manual" && [...manual.values()].some((id) => !names.has(id));
+  const teamOptions = (exclude = new Set<string>()) => team.filter((u) => !exclude.has(String(u.id)))
+    .map((u) => <option value={u.id} key={u.id}>{u.name} · {ROLE_LABEL[u.role]}</option>);
+
+  const resetAllocation = () => {
+    setMode("all"); setOwner(""); setQuotas([]); setManual(new Map()); setSelected(new Set()); setGroupOwner("");
+  };
+  const editQuota = (key: number, change: Partial<Pick<Quota, "owner" | "count">>) => {
+    setQuotas((current) => current.map((q) => q.key === key ? { ...q, ...change } : q));
+  };
+  const toggleLine = (line: number, checked: boolean) => setSelected((current) => {
+    const next = new Set(current);
+    if (checked) next.add(line); else next.delete(line);
+    return next;
+  });
+  const applyGroup = () => {
+    setManual((current) => {
+      const next = new Map(current);
+      for (const line of selected) {
+        if (groupOwner) next.set(line, Number(groupOwner)); else next.delete(line);
+      }
+      return next;
+    });
+    setSelected(new Set());
+  };
 
   const load = async (file: File) => {
     importer.reset();
@@ -31,6 +67,7 @@ export default function DatabasePage() {
     setReading(true);
     setError("");
     setPreview(null);
+    resetAllocation();
     try {
       setPreview(await readClientExcel(file));
     } catch (e) {
@@ -43,7 +80,12 @@ export default function DatabasePage() {
   const save = async () => {
     if (!preview?.rows.length || preview.errors.length || busy) return;
     setError("");
-    const input = { rows: preview.rows, ownerId: owner ? Number(owner) : null };
+    const allocation: ImportAllocation = mode === "quantity"
+      ? { mode, quotas: quotas.map((q) => ({ ownerId: Number(q.owner), count: Number(q.count) })) }
+      : mode === "manual"
+        ? { mode, assignments: [...manual].map(([line, ownerId]) => ({ line, ownerId })) }
+        : { mode, ownerId: owner ? Number(owner) : null };
+    const input = { rows: preview.rows, allocation };
     if (new TextEncoder().encode(JSON.stringify(input)).byteLength > IMPORT_MAX_BYTES) {
       setError("Os dados excedem 2 MB. Divida o Excel por ficheiros menores.");
       return;
@@ -52,7 +94,7 @@ export default function DatabasePage() {
       await importer.mutateAsync(input);
       setPreview(null);
       setFileName("");
-      setOwner("");
+      resetAllocation();
     } catch (e) {
       setError(errorMessage(e));
     }
@@ -81,16 +123,7 @@ export default function DatabasePage() {
               onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void load(file); }} />
             <p className="mt-2 break-words text-xs text-muted-foreground">{fileName || "O nome ou a empresa é obrigatório. As restantes colunas são opcionais."}</p>
           </div>
-          <div>
-            <label htmlFor="database-owner" className="label">Atribuir a</label>
-            <select aria-label="Atribuir a" id="database-owner" className="field" value={owner} onChange={(e) => setOwner(e.target.value)} disabled={busy || users.isLoading || users.isError}>
-              <option value="">Atribuir mais tarde</option>
-              {(users.data ?? []).map((u) => <option value={u.id} key={u.id}>{u.name} · {ROLE_LABEL[u.role]}</option>)}
-            </select>
-            <p className="mt-2 text-xs text-muted-foreground">
-              {users.isLoading ? "A carregar a equipa…" : users.isError ? "Não foi possível carregar a equipa. Pode importar sem responsável." : "O responsável verá os clientes atribuídos na aba Clientes."}
-            </p>
-          </div>
+
         </div>
         {reading && <output className="flex items-center gap-2 text-sm"><Spinner /> A ler o ficheiro…</output>}
         {error && <p role="alert" className="rounded-lg border border-red-600/30 bg-red-600/5 p-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
@@ -100,9 +133,9 @@ export default function DatabasePage() {
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
               <h2 className="font-bold">Pré-visualização</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{preview.rows.length} cliente(s) para importar{preview.rows.length > previewLimit ? ` · a mostrar os primeiros ${previewLimit}` : ""}. Os duplicados serão ignorados sem alterar fichas existentes.</p>
+              <p className="mt-1 text-sm text-muted-foreground">{rows.length} cliente(s) para importar. Percorra a tabela para ver todas as linhas válidas. Os duplicados serão ignorados sem alterar fichas existentes.</p>
             </div>
-            <Button onClick={save} disabled={busy || !preview.rows.length || !!preview.errors.length || (!!owner && users.isError)}>
+            <Button onClick={save} disabled={busy || !rows.length || !!preview.errors.length || invalidOwner || (mode === "quantity" && (quotaInvalid || quotaOverflow)) || (mode === "manual" && selected.size > 0)}>
               {importer.isPending ? <Spinner /> : <Upload />} {importer.isPending ? "A importar…" : "Confirmar importação"}
             </Button>
           </div>
@@ -113,30 +146,100 @@ export default function DatabasePage() {
               {preview.errors.length > 8 && <li>Mais {preview.errors.length - 8} linha(s) com erros.</li>}
             </ul>
           </div>}
-          {!!preview.rows.length && <div className="overflow-x-auto">
-            <table className="w-full min-w-[960px] text-sm">
-              <thead className="bg-muted/60 text-left text-xs text-muted-foreground">
-                <tr><th className="px-3 py-2">Linha</th>{importColumns.map((key) => <th key={key} className="whitespace-nowrap px-3 py-2">{IMPORT_COLUMNS[key].label}</th>)}</tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {preview.rows.slice(0, previewLimit).map((row) => <tr key={row.line}>
-                  <td className="px-3 py-2 text-muted-foreground">{row.line}</td>
-                  {importColumns.map((key) => <td key={key} className="max-w-60 truncate px-3 py-2" title={row[key]}>{row[key] || "—"}</td>)}
-                </tr>)}
-              </tbody>
-            </table>
-          </div>}
+          {!!rows.length && <>
+            <div className="space-y-3 border-y border-border bg-muted/20 p-4 sm:px-5">
+              <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="database-mode" className="label">Como atribuir clientes</label>
+                  <select aria-label="Como atribuir clientes" id="database-mode" className="field" value={mode} disabled={busy}
+                    onChange={(e) => { setMode(e.target.value as ImportAllocation["mode"]); setSelected(new Set()); }}>
+                    <option value="all">Toda a lista / sem responsável</option>
+                    <option value="quantity">Por quantidade</option>
+                    <option value="manual">Selecionar linha a linha</option>
+                  </select>
+                </div>
+                {mode === "all" && <div>
+                  <label htmlFor="database-owner" className="label">Atribuir toda a lista a</label>
+                  <select aria-label="Atribuir toda a lista a" id="database-owner" className="field" value={owner} disabled={busy || users.isLoading} onChange={(e) => setOwner(e.target.value)}>
+                    <option value="">Sem responsável</option>{teamOptions()}
+                  </select>
+                </div>}
+              </div>
+              {users.isLoading && <p className="text-xs text-muted-foreground">A carregar a equipa…</p>}
+              {users.isError && <p className="text-xs text-muted-foreground">Não foi possível atualizar a equipa.</p>}
+              {invalidOwner && <p role="alert" className="text-sm text-red-600">Um responsável deixou de estar disponível. Atualize a atribuição antes de importar.</p>}
+              {mode === "quantity" && <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">Distribui por ordem do Excel, salta duplicados e deixa o restante sem responsável. Se não houver clientes novos suficientes, algumas quantidades podem ficar por preencher.</p>
+                {quotas.map((quota, i) => <div key={quota.key} className="grid max-w-2xl grid-cols-[minmax(0,1fr)_6rem_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_auto]">
+                  <div>
+                    <label htmlFor={`quota-owner-${quota.key}`} className="label">Responsável {i + 1}</label>
+                    <select aria-label={`Responsável ${i + 1}`} id={`quota-owner-${quota.key}`} className="field" value={quota.owner} disabled={busy} onChange={(e) => editQuota(quota.key, { owner: e.target.value })}>
+                      <option value="">Escolher…</option>{teamOptions(new Set(quotas.filter((q) => q.key !== quota.key).map((q) => q.owner)))}
+                    </select>
+                  </div>
+                  <div>
+                    <label htmlFor={`quota-count-${quota.key}`} className="label">Quantidade</label>
+                    <input aria-label={`Quantidade ${i + 1}`} id={`quota-count-${quota.key}`} type="number" min="1" max={rows.length} step="1" className="field" value={quota.count} disabled={busy} onChange={(e) => editQuota(quota.key, { count: e.target.value })} />
+                  </div>
+                  <Button variant="ghost" size="icon" aria-label={`Remover distribuição ${i + 1}`} disabled={busy} onClick={() => setQuotas((current) => current.filter((q) => q.key !== quota.key))}><X /></Button>
+                </div>)}
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="outline" size="sm" disabled={busy || quotas.length >= team.length || quotas.length >= rows.length}
+                    onClick={() => setQuotas((current) => [...current, { key: (current.at(-1)?.key ?? 0) + 1, owner: "", count: "" }])}><Plus /> Adicionar responsável</Button>
+                  <span className="text-sm text-muted-foreground" aria-live="polite">{quotaTotal} de {rows.length} clientes planeados</span>
+                </div>
+                {quotaOverflow && <p role="alert" className="text-sm text-red-600">As quantidades ultrapassam o total de clientes no Excel.</p>}
+              </div>}
+              {mode === "manual" && <div className="space-y-2">
+                <p className="text-sm text-muted-foreground">Marque as linhas na tabela e aplique um responsável. Repita para outros grupos. As restantes ficam sem responsável.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <select aria-label="Responsável das linhas selecionadas" className="field max-w-72" value={groupOwner} disabled={busy} onChange={(e) => setGroupOwner(e.target.value)}>
+                    <option value="">Sem responsável</option>{teamOptions()}
+                  </select>
+                  <Button variant="outline" size="sm" disabled={busy || !selected.size || (!!groupOwner && !names.has(Number(groupOwner)))} onClick={applyGroup}>Aplicar às linhas selecionadas</Button>
+                  <Button variant="ghost" size="sm" disabled={busy || !selected.size} onClick={() => setSelected(new Set())}>Limpar seleção</Button>
+                </div>
+                <p className="text-xs text-muted-foreground" aria-live="polite">{selected.size} selecionadas · {manual.size} de {rows.length} com responsável{selected.size > 0 ? " · Aplique ou limpe a seleção antes de importar." : ""}</p>
+              </div>}
+            </div>
+            {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The scroll area must be reachable by keyboard. */}
+            <section className="max-h-[65vh] overflow-auto" aria-label="Lista completa de clientes no Excel" tabIndex={0}>
+              <table className="w-full min-w-[960px] text-sm">
+                <thead className="sticky top-0 z-10 bg-muted text-left text-xs text-muted-foreground">
+                  <tr>
+                    {mode === "manual" && <th className="px-3 py-2"><input aria-label="Selecionar todas as linhas" type="checkbox" checked={selected.size === rows.length} disabled={busy}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.line)) : new Set())} /></th>}
+                    <th className="px-3 py-2">Linha</th>
+                    {mode === "manual" && <th className="px-3 py-2">Responsável</th>}
+                    {importColumns.map((key) => <th key={key} className="whitespace-nowrap px-3 py-2">{IMPORT_COLUMNS[key].label}</th>)}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {rows.map((row) => <tr key={row.line} className={mode === "manual" && selected.has(row.line) ? "bg-primary/8" : undefined}>
+                    {mode === "manual" && <td className="px-3 py-2"><input aria-label={`Selecionar linha ${row.line}: ${row.name}`} type="checkbox" checked={selected.has(row.line)} disabled={busy}
+                      onChange={(e) => toggleLine(row.line, e.target.checked)} /></td>}
+                    <td className="px-3 py-2 text-muted-foreground">{row.line}</td>
+                    {mode === "manual" && <td className="whitespace-nowrap px-3 py-2">{manual.has(row.line) ? names.get(manual.get(row.line)!) ?? "Indisponível" : "—"}</td>}
+                    {importColumns.map((key) => <td key={key} className="max-w-60 truncate px-3 py-2" title={row[key]}>{row[key] || "—"}</td>)}
+                  </tr>)}
+                </tbody>
+              </table>
+            </section>
+          </>}
         </section>
       )}
       {result && <section className="card mt-5 p-4 sm:p-5">
         <h2 className="font-bold">Importação concluída</h2>
-        <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">{result.imported} cliente(s) importado(s) · {result.duplicates.length} duplicado(s) ignorado(s).
-          {result.imported > 0 && (result.ownerId === null ? " Os novos clientes aguardam atribuição." : " Os novos clientes já estão atribuídos.")}</p>
+        <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">{result.imported} cliente(s) importado(s) · {result.duplicates.length} duplicado(s) ignorado(s)
+          {result.imported > 0 && ` · ${result.unassigned} sem responsável`}.</p>
+        {!!result.assigned.length && <ul className="mt-2 flex flex-wrap gap-2" aria-label="Clientes atribuídos por responsável">
+          {result.assigned.map((u) => <li key={u.ownerId} className="rounded-full bg-primary/10 px-3 py-1 text-sm">{u.name}: <b>{u.count}</b></li>)}
+        </ul>}
         {!!result.duplicates.length && <details className="mt-2 text-sm">
           <summary className="cursor-pointer font-semibold">Ver linhas duplicadas</summary>
           <p className="mt-1 text-muted-foreground">{result.duplicates.join(", ")}</p>
         </details>}
-        <Button className="mt-3" asChild variant="outline"><Link to={result.ownerId === null ? pendingUrl : "/clientes"}>Ver clientes <ArrowRight /></Link></Button>
+        <Button className="mt-3" asChild variant="outline"><Link to={result.unassigned > 0 ? pendingUrl : "/clientes"}>Ver clientes <ArrowRight /></Link></Button>
       </section>}
     </>
   );

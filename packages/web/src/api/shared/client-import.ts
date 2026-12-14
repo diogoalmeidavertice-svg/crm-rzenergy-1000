@@ -33,3 +33,15 @@ export const importRow = z.object({
   notes: textAt("notes"),
 });
 export type ImportRow = z.infer<typeof importRow>;
+
+const ownerId = z.number().int().positive();
+export const importAllocation = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("all"), ownerId: ownerId.nullable() }),
+  z.object({ mode: z.literal("quantity"), quotas: z.array(z.object({
+    ownerId, count: z.number().int().min(1).max(IMPORT_MAX_ROWS),
+  })).max(IMPORT_MAX_ROWS) }),
+  z.object({ mode: z.literal("manual"), assignments: z.array(z.object({
+    line: importRow.shape.line, ownerId,
+  })).max(IMPORT_MAX_ROWS) }),
+]);
+export type ImportAllocation = z.infer<typeof importAllocation>;

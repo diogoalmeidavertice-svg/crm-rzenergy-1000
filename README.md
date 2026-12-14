@@ -54,7 +54,7 @@ A aplicação abre numa janela própria e usa a mesma conta e base de dados do s
 - Em **Base de Dados**, um administrador pode descarregar o modelo Excel, selecionar um ficheiro `.xlsx` e verificar a pré-visualização antes de confirmar. Usa-se a primeira folha, com os cabeçalhos na primeira linha e até 1 000 clientes por ficheiro. O ficheiro é lido no navegador; só as linhas validadas são enviadas quando o administrador confirma.
 - Colunas: **Nome / Empresa** (obrigatória), NIF, Telefone, Email, Morada, CPE, CUI, Potência, Escalão e Observações. Mantenha NIF, telefone, CPE e CUI como texto para preservar zeros à esquerda.
 - Um CPE ou CUI repetido é ignorado. Na ausência de ambos, comparam-se nome/empresa, NIF, telefone, email e morada com outros registos sem estes códigos. A importação nunca sobrescreve clientes existentes.
-- Escolha um responsável para todo o ficheiro ou deixe sem atribuição. Para distribuir mais tarde, use **Clientes sem responsável**, selecione as fichas e escolha **Atribuir selecionados**. O funcionário encontra os seus clientes na aba **Clientes**.
+- Atribua toda a lista a uma pessoa, indique quantidades por responsável (por ordem do Excel, sem contar duplicados) ou selecione linhas para atribuir em grupo. As restantes ficam sem responsável. O resultado mostra os totais reais por pessoa. Para distribuir mais tarde, use **Clientes sem responsável**, selecione as fichas e escolha **Atribuir selecionados**. O funcionário encontra os seus clientes na aba **Clientes**.
 - Antes de publicar esta versão numa base de dados existente, aplique uma vez a migração aditiva `migrations/002-client-energy-fields.sql`.
 
 ## Utilizadores — perfis e acesso
