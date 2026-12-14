@@ -1,6 +1,7 @@
 import { ORPCError } from "@orpc/server";
 import bcrypt from "bcryptjs";
-import { asc, count, eq, isNotNull } from "drizzle-orm";
+import { and, asc, count, eq, exists, isNotNull, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
@@ -33,6 +34,7 @@ export const users = {
         name: T.users.name,
         username: T.users.username,
         role: T.users.role,
+        active: T.users.active,
         createdAt: T.users.createdAt,
       })
       .from(T.users)
@@ -68,6 +70,33 @@ export const users = {
         .values({ name: input.name, username: input.username, passwordHash, role: input.role })
         .returning({ id: T.users.id });
       return u!;
+    }),
+
+  updateAccess: adminOnly
+    .input(z.object({ id: z.number().int(), role: z.enum(ROLES), active: z.boolean() }))
+    .handler(async ({ input, context }) => {
+      if (input.id === context.user.id)
+        throw new ORPCError("BAD_REQUEST", { message: "Não pode alterar o acesso da sua própria conta." });
+      // Recheck the acting admin in the update, so two simultaneous edits cannot deactivate both admins.
+      const actor = alias(T.users, "actor");
+      const canUpdate = () => db.select({ id: actor.id }).from(actor)
+        .where(and(eq(actor.id, context.user.id), eq(actor.role, "admin"), eq(actor.active, true)));
+      const [updated] = await db
+        .update(T.users)
+        .set({
+          role: input.role,
+          active: input.active,
+          sessionVersion: input.active
+            ? T.users.sessionVersion
+            : sql<number>`${T.users.sessionVersion} + ${T.users.active}`,
+        })
+        .where(and(eq(T.users.id, input.id), exists(canUpdate())))
+        .returning({ id: T.users.id });
+      if (!updated) {
+        if (!(await canUpdate()).length) throw new ORPCError("FORBIDDEN", { message: "Sem permissão para esta ação." });
+        throw new ORPCError("NOT_FOUND", { message: "Utilizador não encontrado." });
+      }
+      return { ok: true };
     }),
 
   resetPassword: adminOnly

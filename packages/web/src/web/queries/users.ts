@@ -15,6 +15,10 @@ export function useCreateUser() {
   const inv = useInvalidateAll();
   return useMutation(orpc.users.create.mutationOptions({ onSuccess: inv }));
 }
+export function useUpdateUserAccess() {
+  const inv = useInvalidateAll();
+  return useMutation(orpc.users.updateAccess.mutationOptions({ onSuccess: inv }));
+}
 export function useDeleteUser() {
   const inv = useInvalidateAll();
   return useMutation(orpc.users.delete.mutationOptions({ onSuccess: inv }));

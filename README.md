@@ -56,3 +56,9 @@ A aplicação abre numa janela própria e usa a mesma conta e base de dados do s
 - Um CPE ou CUI repetido é ignorado. Na ausência de ambos, comparam-se nome/empresa, NIF, telefone, email e morada com outros registos sem estes códigos. A importação nunca sobrescreve clientes existentes.
 - Escolha um responsável para todo o ficheiro ou deixe sem atribuição. Para distribuir mais tarde, use **Clientes sem responsável**, selecione as fichas e escolha **Atribuir selecionados**. O funcionário encontra os seus clientes na aba **Clientes**.
 - Antes de publicar esta versão numa base de dados existente, aplique uma vez a migração aditiva `migrations/002-client-energy-fields.sql`.
+
+## Utilizadores — perfis e acesso
+
+Em **Utilizadores → Editar**, um administrador pode alterar o perfil de outra conta ou marcar **Inativar conta**. Inativar bloqueia novos logins e invalida sessões existentes sem apagar clientes, eventos ou reports. Para reativar, desmarque a opção; será necessário iniciar sessão novamente.
+
+Antes de publicar numa base de dados existente, aplique uma vez `migrations/003-user-access.sql`. A migração mantém todas as contas existentes ativas.

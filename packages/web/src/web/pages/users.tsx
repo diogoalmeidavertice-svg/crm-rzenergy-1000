@@ -1,13 +1,13 @@
 import { ROLE_LABEL, type Role } from "../../api/shared/constants";
 import { useState } from "react";
-import { ArrowRight, KeyRound, Shield, Trash2, UserPlus, Users } from "lucide-react";
+import { ArrowRight, KeyRound, Pencil, Shield, Trash2, UserPlus, Users } from "lucide-react";
 import { PageHeader } from "../components/layout";
 import { Button } from "../components/ui/button";
 import { Modal } from "../components/ui/modal";
 import { Spinner } from "../components/status";
 import { useMe } from "../components/me";
 import { useFeedback } from "../components/feedback";
-import { useCreateUser, useDeleteUser, useResetPassword, useTransferClients, useUsers } from "../queries/users";
+import { useCreateUser, useDeleteUser, useResetPassword, useTransferClients, useUpdateUserAccess, useUsers } from "../queries/users";
 import { errorMessage } from "../lib/api";
 
 export default function UsersPage() {
@@ -16,11 +16,14 @@ export default function UsersPage() {
   const users = useUsers();
   const create = useCreateUser();
   const del = useDeleteUser();
+  const updateAccess = useUpdateUserAccess();
   const reset = useResetPassword();
   const transfer = useTransferClients();
 
   const [form, setForm] = useState({ name: "", username: "", password: "", role: "comercial" as Role });
   const [formError, setFormError] = useState<string | null>(null);
+  const [editFor, setEditFor] = useState<{ id: number; name: string; role: Role; active: boolean } | null>(null);
+  const [editError, setEditError] = useState<string | null>(null);
   const [resetFor, setResetFor] = useState<{ id: number; name: string } | null>(null);
   const [newPass, setNewPass] = useState("");
   const [resetError, setResetError] = useState<string | null>(null);
@@ -39,6 +42,24 @@ export default function UsersPage() {
       setForm({ name: "", username: "", password: "", role: "comercial" });
     } catch (err) {
       setFormError(errorMessage(err));
+    }
+  };
+
+  const closeEdit = () => {
+    if (!updateAccess.isPending) setEditFor(null);
+  };
+
+  const saveAccess = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editFor || updateAccess.isPending) return;
+    setEditError(null);
+    try {
+      const { id, role, active } = editFor;
+      await updateAccess.mutateAsync({ id, role, active });
+      toast(`Acesso de ${editFor.name} atualizado.`);
+      setEditFor(null);
+    } catch (err) {
+      setEditError(errorMessage(err));
     }
   };
 
@@ -113,7 +134,7 @@ export default function UsersPage() {
 
   return (
     <>
-      <PageHeader title="Utilizadores" subtitle="Gerir contas da equipa, palavras-passe e carteiras de clientes." />
+      <PageHeader title="Utilizadores" subtitle="Gerir perfis, acesso, palavras-passe e carteiras de clientes." />
       <div className="grid gap-6 lg:grid-cols-[380px_minmax(0,1fr)]">
         <div className="space-y-6">
           <form onSubmit={submit} className="card rise overflow-hidden" style={{ animationDelay: "60ms" }}>
@@ -220,7 +241,7 @@ export default function UsersPage() {
           ) : (
             <ul className="divide-y divide-border">
               {(users.data ?? []).map((u) => (
-                <li key={u.id} className="flex flex-col gap-3 px-5 py-3.5 sm:flex-row sm:items-center">
+                <li key={u.id} className="flex flex-col gap-3 px-5 py-3.5 xl:flex-row xl:items-center">
                   <div className="flex min-w-0 flex-1 items-center gap-3">
                     <div className="grid size-10 shrink-0 place-items-center rounded-full bg-gradient-to-br from-[#12a097] to-[#1ba3e0] font-display text-sm font-bold text-white">
                       {u.name
@@ -240,6 +261,9 @@ export default function UsersPage() {
                         ) : (
                           <span className="rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-bold text-primary">{ROLE_LABEL[u.role]}</span>
                         )}
+                        {!u.active && (
+                          <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] font-bold text-muted-foreground">Inativo</span>
+                        )}
                         {u.id === me.id && <span className="text-xs text-muted-foreground">(eu)</span>}
                       </div>
                       <div className="text-xs text-muted-foreground">
@@ -247,7 +271,19 @@ export default function UsersPage() {
                       </div>
                     </div>
                   </div>
-                  <div className="flex gap-2 sm:shrink-0">
+                  <div className="flex flex-wrap gap-2 xl:shrink-0">
+                    {u.id !== me.id && (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => {
+                          setEditFor({ id: u.id, name: u.name, role: u.role, active: u.active });
+                          setEditError(null);
+                        }}
+                      >
+                        <Pencil /> Editar
+                      </Button>
+                    )}
                     <Button
                       variant="outline"
                       size="sm"
@@ -276,6 +312,38 @@ export default function UsersPage() {
           )}
         </section>
       </div>
+
+      <Modal open={!!editFor} onClose={closeEdit} title="Editar utilizador" size="sm">
+        {editFor && (
+          <form onSubmit={saveAccess} className="space-y-4">
+            <p className="text-sm text-muted-foreground">Gerir o acesso de <b className="text-foreground">{editFor.name}</b>.</p>
+            <div>
+              <label className="label" htmlFor="edit-user-role">Perfil</label>
+              <select id="edit-user-role" className="field" value={editFor.role} disabled={updateAccess.isPending}
+                onChange={(e) => setEditFor({ ...editFor, role: e.target.value as Role })}>
+                {Object.entries(ROLE_LABEL).map(([role, label]) => <option value={role} key={role}>{label}</option>)}
+              </select>
+            </div>
+            <div className="rounded-lg border border-border p-3">
+              <label className="flex items-center gap-2 text-sm font-semibold">
+                <input type="checkbox" aria-labelledby="edit-user-inactive-label" className="size-4 accent-primary" checked={!editFor.active} disabled={updateAccess.isPending}
+                  onChange={(e) => setEditFor({ ...editFor, active: !e.target.checked })} aria-describedby="edit-user-access-help" />
+                <span id="edit-user-inactive-label">Inativar conta</span>
+              </label>
+              <p id="edit-user-access-help" className="mt-1 text-xs text-muted-foreground">
+                Ao guardar, a conta inativa deixa de poder entrar no CRM e as sessões abertas são invalidadas. Os dados são mantidos.
+              </p>
+            </div>
+            {editError && <p role="alert" className="text-sm text-red-600">{editError}</p>}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="outline" onClick={closeEdit} disabled={updateAccess.isPending}>Cancelar</Button>
+              <Button type="submit" disabled={updateAccess.isPending}>
+                {updateAccess.isPending && <Spinner />} Guardar alterações
+              </Button>
+            </div>
+          </form>
+        )}
+      </Modal>
 
       <Modal open={!!resetFor} onClose={() => setResetFor(null)} title="Repor senha" size="sm">
         <form onSubmit={doReset} className="space-y-4">

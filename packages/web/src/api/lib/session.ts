@@ -1,5 +1,5 @@
 import { SignJWT, jwtVerify } from "jose";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { db } from "../database";
 import type { Role } from "../shared/constants";
 import { users } from "../database/schema";
@@ -13,8 +13,8 @@ function secret() {
   return new TextEncoder().encode(s);
 }
 
-export async function signSession(userId: number) {
-  return new SignJWT({ uid: userId })
+export async function signSession(userId: number, sessionVersion: number) {
+  return new SignJWT({ uid: userId, sv: sessionVersion })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setExpirationTime(`${SESSION_SECONDS}s`)
@@ -53,7 +53,8 @@ export async function userFromHeaders(headers: Headers): Promise<SessionUser | n
     const [u] = await db
       .select({ id: users.id, name: users.name, username: users.username, role: users.role })
       .from(users)
-      .where(eq(users.id, uid));
+      // Tokens issued before the migration are version 0.
+      .where(and(eq(users.id, uid), eq(users.active, true), eq(users.sessionVersion, Number(payload.sv ?? 0))));
     return u ?? null;
   } catch {
     return null;

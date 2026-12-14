@@ -38,7 +38,7 @@ export function registerAuthRoutes(app: Hono) {
       .values({ name: parsed.data.name, username: parsed.data.username, passwordHash, role: "admin" })
       .returning();
     if (!u) return c.json({ error: "Não foi possível criar a conta." }, 500);
-    const token = await signSession(u.id);
+    const token = await signSession(u.id, u.sessionVersion);
     c.header("Set-Cookie", sessionCookie(token, isSecure(c.req.url, c.req.raw.headers)));
     return c.json({ ok: true, token }, 200);
   });
@@ -51,7 +51,8 @@ export function registerAuthRoutes(app: Hono) {
     if (!u) return fail();
     const ok = await bcrypt.compare(parsed.data.password, u.passwordHash);
     if (!ok) return fail();
-    const token = await signSession(u.id);
+    if (!u.active) return c.json({ error: "Conta inativa. Contacte um administrador." }, 403);
+    const token = await signSession(u.id, u.sessionVersion);
     c.header("Set-Cookie", sessionCookie(token, isSecure(c.req.url, c.req.raw.headers)));
     return c.json({ ok: true, token }, 200);
   });
