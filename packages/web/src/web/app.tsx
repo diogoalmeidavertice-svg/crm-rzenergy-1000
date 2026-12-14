@@ -41,7 +41,7 @@ function Gate() {
           <Route path="/base-de-dados">{me.role === "admin" ? <DatabasePage /> : <Redirect to="/calendario" />}</Route>
           <Route path="/utilizadores">{me.role === "admin" ? <UsersPage /> : <Redirect to="/calendario" />}</Route>
           <Route>
-            <Redirect to="/calendario" />
+            <Redirect to={me.role === "admin" ? "/dashboard" : "/calendario"} replace />
           </Route>
         </Switch>
       </Layout>
