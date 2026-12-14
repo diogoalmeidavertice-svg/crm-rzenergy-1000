@@ -7,6 +7,7 @@ export type ClientFilters = {
   status: ClientStatus | null;
   service: Service | null;
   page: number;
+  unassigned?: boolean;
 };
 
 export function useClients(f: ClientFilters) {
@@ -31,6 +32,10 @@ function useInv() {
       qc.invalidateQueries({ queryKey: orpc.reports.key() }),
       qc.invalidateQueries({ queryKey: orpc.users.key() }),
     ]);
+}
+export function useImportClients() {
+  const inv = useInv();
+  return useMutation(orpc.clientImport.import.mutationOptions({ onSuccess: inv }));
 }
 export function useCreateClient() {
   const inv = useInv();

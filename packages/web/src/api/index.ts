@@ -3,6 +3,7 @@ import { createApp } from "./__core/app";
 import { ping } from "./routes/ping";
 import { session } from "./routes/session";
 import { users } from "./routes/users";
+import { clientImport } from "./routes/client-import";
 import { clients } from "./routes/clients";
 import { events } from "./routes/events";
 import { reports } from "./routes/reports";
@@ -15,6 +16,7 @@ export const router = {
   session,
   users,
   clients,
+  clientImport,
   events,
   reports,
   proposals,

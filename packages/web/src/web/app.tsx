@@ -9,6 +9,7 @@ import LoginPage from "./pages/login";
 import CalendarPage from "./pages/calendar";
 import ClientsPage from "./pages/clients";
 import ReportPage from "./pages/report";
+import DatabasePage from "./pages/database";
 import UsersPage from "./pages/users";
 
 function Gate() {
@@ -35,6 +36,7 @@ function Gate() {
           <Route path="/calendario" component={CalendarPage} />
           <Route path="/clientes" component={ClientsPage} />
           <Route path="/report" component={ReportPage} />
+          <Route path="/base-de-dados">{me.role === "admin" ? <DatabasePage /> : <Redirect to="/calendario" />}</Route>
           <Route path="/utilizadores">{me.role === "admin" ? <UsersPage /> : <Redirect to="/calendario" />}</Route>
           <Route>
             <Redirect to="/calendario" />

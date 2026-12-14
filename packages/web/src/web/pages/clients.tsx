@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "wouter";
 import { ChevronLeft, ChevronRight, Mail, Phone, Plus, Search, Trash2, UserPlus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "../components/layout";
@@ -17,11 +18,21 @@ export default function ClientsPage() {
   const isAdmin = me.role === "admin";
   const { toast, confirm } = useFeedback();
   const [searchInput, setSearchInput] = useState("");
+  const [params, setParams] = useSearchParams();
+  const unassigned = isAdmin && params.get("atribuicao") === "pendente";
   const [filters, setFilters] = useState<ClientFilters>({ search: "", status: null, service: null, page: 1 });
+  const setUnassigned = (enabled: boolean) => {
+    const next = new URLSearchParams(params);
+    if (enabled) next.set("atribuicao", "pendente");
+    else next.delete("atribuicao");
+    setSelected(new Set());
+    setFilters((f) => ({ ...f, page: 1 }));
+    setParams(next, { replace: true });
+  };
   const [openId, setOpenId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [assignTo, setAssignTo] = useState<string>("");
-  const list = useClients(filters);
+  const list = useClients({ ...filters, unassigned });
   const users = useUserOptions();
   const del = useDeleteClient();
   const assign = useAssignClients();
@@ -78,7 +89,7 @@ export default function ClientsPage() {
   };
 
   const doAssign = async () => {
-    if (!assignTo) return toast("Escolha o comercial.", "error");
+    if (!assignTo) return toast("Escolha o responsável.", "error");
     const target = users.data?.find((u) => u.id === Number(assignTo));
     const ok = await confirm({
       title: "Atribuir clientes",
@@ -102,7 +113,7 @@ export default function ClientsPage() {
   };
 
   const setFilter = (patch: Partial<ClientFilters>) => setFilters((f) => ({ ...f, ...patch, page: 1 }));
-  const hasFilters = !!(filters.search || filters.status || filters.service);
+  const hasFilters = !!(filters.search || filters.status || filters.service || unassigned);
 
   return (
     <>
@@ -154,11 +165,18 @@ export default function ClientsPage() {
             ))}
           </select>
         </div>
+        {isAdmin && (
+          <label className="flex shrink-0 items-center gap-2 px-1 text-sm font-medium">
+            <input type="checkbox" aria-label="Sem responsável" className="size-4 accent-[var(--primary)]" checked={unassigned} onChange={(e) => setUnassigned(e.target.checked)} />
+            Sem responsável
+          </label>
+        )}
         {hasFilters && (
           <Button
             variant="ghost"
             size="sm"
             onClick={() => {
+              if (unassigned) setUnassigned(false);
               setSearchInput("");
               setFilters({ search: "", status: null, service: null, page: 1 });
             }}
@@ -174,8 +192,8 @@ export default function ClientsPage() {
             {selected.size} cliente(s) selecionado(s)
           </span>
           <div className="flex flex-1 flex-wrap items-center gap-2 sm:justify-end">
-            <select aria-label="Comercial" className="field h-9 w-auto min-w-48" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
-              <option value="">Escolher comercial…</option>
+            <select aria-label="Responsável" className="field h-9 w-auto min-w-48" value={assignTo} onChange={(e) => setAssignTo(e.target.value)}>
+              <option value="">Escolher responsável…</option>
               {(users.data ?? []).map((u) => (
                 <option key={u.id} value={u.id}>
                   {u.name}
@@ -226,7 +244,7 @@ export default function ClientsPage() {
                   <th className="px-4 py-3">Contactos</th>
                   <th className="px-4 py-3">Serviços</th>
                   <th className="px-4 py-3">Estado</th>
-                  {isAdmin && <th className="px-4 py-3">Comercial</th>}
+                  {isAdmin && <th className="px-4 py-3">Responsável</th>}
                 </tr>
               </thead>
               <tbody className={cn("divide-y divide-border", list.isPlaceholderData && "opacity-60")}>

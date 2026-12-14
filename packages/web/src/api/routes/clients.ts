@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, asc, count, desc, eq, inArray, like, or, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, inArray, isNull, like, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
@@ -13,6 +13,10 @@ const clientInput = z.object({
   phone: z.string().trim().max(40).default(""),
   email: z.string().trim().max(200).default(""),
   address: z.string().trim().max(400).default(""),
+  cpe: z.string().trim().max(60).optional(),
+  cui: z.string().trim().max(60).optional(),
+  potencia: z.string().trim().max(80).optional(),
+  escalao: z.string().trim().max(80).optional(),
   services: z.array(z.enum(SERVICES)).default([]),
   consumption: z.string().trim().max(1000).default(""),
   status: z.enum(STATUSES).default("em_espera"),
@@ -54,6 +58,7 @@ export const clients = {
         search: z.string().trim().max(100).default(""),
         status: z.enum(STATUSES).nullable().default(null),
         service: z.enum(SERVICES).nullable().default(null),
+        unassigned: z.boolean().optional(),
         page: z.number().int().min(1).default(1),
       }),
     )
@@ -61,6 +66,7 @@ export const clients = {
       const conds: SQL[] = [];
       const scope = clientScope(context.user);
       if (scope) conds.push(scope);
+      if (context.user.role === "admin" && input.unassigned) conds.push(isNull(T.clients.ownerId));
       if (input.search) {
         const q = `%${input.search}%`;
         conds.push(

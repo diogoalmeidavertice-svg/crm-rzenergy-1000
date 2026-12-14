@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, FileText, LogOut, Menu, Moon, Sun, Users, UserCog, X } from "lucide-react";
+import { CalendarDays, Database, FileText, LogOut, Menu, Moon, Sun, Users, UserCog, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RZLogo, IberdrolaSeal } from "./brand";
 import { useMe } from "./me";
@@ -14,6 +14,7 @@ const NAV = [
   { to: "/calendario", label: "Calendário", icon: CalendarDays },
   { to: "/clientes", label: "Clientes", icon: Users },
   { to: "/report", label: "Report", icon: FileText },
+  { to: "/base-de-dados", label: "Base de Dados", icon: Database, admin: true },
   { to: "/utilizadores", label: "Utilizadores", icon: UserCog, admin: true },
 ];
 
@@ -40,7 +41,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <Link to="/calendario" className="flex shrink-0 items-center">
             <RZLogo className="h-9 sm:h-10" />
           </Link>
-          <nav className="ml-4 hidden items-stretch gap-1 self-stretch md:flex">
+          <nav className="ml-4 hidden items-stretch gap-1 self-stretch lg:flex">
             {items.map((n) => {
               const active = loc.startsWith(n.to);
               return (
@@ -48,7 +49,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   key={n.to}
                   to={n.to}
                   className={cn(
-                    "relative flex items-center gap-2 px-3 text-sm font-semibold transition-colors",
+                    "relative flex items-center gap-2 whitespace-nowrap px-3 text-sm font-semibold transition-colors",
                     active ? "text-primary" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -84,7 +85,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </button>
             <button
               onClick={() => setOpen((o) => !o)}
-              className="grid size-9 place-items-center rounded-lg hover:bg-muted md:hidden"
+              className="grid size-9 place-items-center rounded-lg hover:bg-muted lg:hidden"
               aria-label="Menu"
             >
               {open ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -92,7 +93,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         {open && (
-          <div className="border-t border-border bg-card px-4 py-3 md:hidden">
+          <div className="border-t border-border bg-card px-4 py-3 lg:hidden">
             <div className="mb-2 px-2 text-sm">
               <span className="font-semibold">{me.name}</span>{" "}
               <span className="text-muted-foreground">· {ROLE_LABEL[me.role]}</span>

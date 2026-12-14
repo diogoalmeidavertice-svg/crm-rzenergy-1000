@@ -26,6 +26,10 @@ type Form = {
   phone: string;
   email: string;
   address: string;
+  cpe: string;
+  cui: string;
+  potencia: string;
+  escalao: string;
   services: Service[];
   consumption: string;
   status: ClientStatus;
@@ -39,6 +43,10 @@ const empty = (ownerId: number | null): Form => ({
   phone: "",
   email: "",
   address: "",
+  cpe: "",
+  cui: "",
+  potencia: "",
+  escalao: "",
   services: [],
   consumption: "",
   status: "em_espera",
@@ -81,6 +89,10 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
         phone: d.phone,
         email: d.email,
         address: d.address,
+        cpe: d.cpe,
+        cui: d.cui,
+        potencia: d.potencia,
+        escalao: d.escalao,
         services: d.services,
         consumption: d.consumption,
         status: d.status as ClientStatus,
@@ -153,8 +165,16 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
               <label className="label" htmlFor="client-form-f5">Morada</label>
               <input aria-label="Morada" id="client-form-f5" className="field" value={form.address} onChange={(e) => set("address", e.target.value)} />
             </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {([['cpe', 'CPE', 60], ['cui', 'CUI', 60], ['potencia', 'Potência', 80], ['escalao', 'Escalão', 80]] as const).map(([key, label, max]) => (
+                <div key={key}>
+                  <label className="label" htmlFor={`client-form-${key}`}>{label}</label>
+                  <input aria-label={label} id={`client-form-${key}`} className="field" maxLength={max} value={form[key]} onChange={(e) => set(key, e.target.value)} />
+                </div>
+              ))}
+            </div>
             <div>
-              <label className="label" htmlFor="client-form-f6">Serviços</label>
+              <p className="label">Serviços</p>
               <div className="flex flex-wrap gap-2">
                 {SERVICES.map((s) => {
                   const on = form.services.includes(s);
@@ -177,8 +197,8 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
               </div>
             </div>
             <div>
-              <p className="label">Consumo / potência / fornecedor atual</p>
-              <textarea aria-label="Serviços" id="client-form-f6"
+              <label className="label" htmlFor="client-form-f6">Consumo / fornecedor atual</label>
+              <textarea aria-label="Consumo / fornecedor atual" id="client-form-f6"
                 className="field"
                 rows={2}
                 value={form.consumption}
