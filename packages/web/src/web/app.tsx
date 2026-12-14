@@ -11,6 +11,7 @@ import ClientsPage from "./pages/clients";
 import ReportPage from "./pages/report";
 import DatabasePage from "./pages/database";
 import UsersPage from "./pages/users";
+import DashboardPage from "./pages/dashboard";
 
 function Gate() {
   const session = useSession();
@@ -33,6 +34,7 @@ function Gate() {
     <MeProvider value={me}>
       <Layout>
         <Switch>
+          <Route path="/dashboard">{me.role === "admin" ? <DashboardPage /> : <Redirect to="/calendario" />}</Route>
           <Route path="/calendario" component={CalendarPage} />
           <Route path="/clientes" component={ClientsPage} />
           <Route path="/report" component={ReportPage} />

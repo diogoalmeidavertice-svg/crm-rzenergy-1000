@@ -9,6 +9,7 @@ import { events } from "./routes/events";
 import { reports } from "./routes/reports";
 import { proposals } from "./routes/proposals";
 import { clientAttachments } from "./routes/client-attachments";
+import { dashboard } from "./routes/dashboard";
 import { registerAuthRoutes } from "./lib/auth-http";
 
 export const router = {
@@ -21,6 +22,7 @@ export const router = {
   reports,
   proposals,
   clientAttachments,
+  dashboard,
 };
 
 export type AppRouter = typeof router;
