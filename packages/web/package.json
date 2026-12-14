@@ -18,6 +18,7 @@
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1188.0",
     "@aws-sdk/s3-request-presigner": "^3.1188.0",
+    "@hono/node-server": "^2.1.12",
     "@libsql/client": "^0.17.2",
     "@orpc/client": "^1.14.7",
     "@orpc/server": "^1.14.7",
