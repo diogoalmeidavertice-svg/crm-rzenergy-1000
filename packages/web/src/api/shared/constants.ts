@@ -21,3 +21,5 @@ export type Role = (typeof ROLES)[number];
 export const ROLE_LABEL: Record<Role, string> = { admin: "Administrador", comercial: "Comercial", call_center: "Call Center" };
 
 export const PAGE_SIZE = 20;
+
+export const CLIENT_CONTACT_TITLE = "Contacto com cliente";

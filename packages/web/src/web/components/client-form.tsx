@@ -6,6 +6,7 @@ import { Button } from "./ui/button";
 import { Spinner, StatusBadge } from "./status";
 import { useMe } from "./me";
 import { ProposalAction } from "./proposal-action";
+import { ClientScheduleAction } from "./client-schedule-action";
 import { useFeedback } from "./feedback";
 import { useClient, useCreateClient, useUpdateClient } from "../queries/clients";
 import { useUserOptions } from "../queries/users";
@@ -260,6 +261,18 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
               </Button>}
             </div>
           </form>
+
+          {detail.data && detail.data.id === clientId && !detail.isError && (isAdmin || detail.data.ownerId === me.id) && (
+            <ClientScheduleAction
+              key={clientId}
+              clientId={detail.data.id}
+              blockedReason={form.ownerId !== detail.data.ownerId
+                ? "Guarde a alteração de responsável antes de marcar o contacto."
+                : detail.data.ownerId === null
+                  ? "Atribua e guarde um responsável na ficha antes de marcar o contacto."
+                  : undefined}
+            />
+          )}
 
           {clientId !== null && clientId > 0 && !detail.isError && detail.data?.ownerId === me.id && (
             <ProposalAction key={clientId} clientId={clientId} />

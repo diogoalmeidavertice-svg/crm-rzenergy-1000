@@ -9,6 +9,7 @@ import { EventFormModal, type EventDraft } from "../components/event-form";
 import { useEvents, useUpcoming } from "../queries/events";
 import { useUserOptions } from "../queries/users";
 import { MONTHS, WEEKDAYS_SHORT, relativeDay, toISODate, todayISO } from "../lib/format";
+import { CLIENT_CONTACT_TITLE } from "../../api/shared/constants";
 
 type Ev = {
   id: number;
@@ -20,6 +21,12 @@ type Ev = {
   ownerId: number;
   ownerName: string | null;
   notes: string;
+};
+
+const contactName = (event: Ev) => event.title === CLIENT_CONTACT_TITLE ? event.clientName : null;
+const displayTitle = (event: Ev) => {
+  const name = contactName(event);
+  return name ? `Contacto — ${name}` : event.title;
 };
 
 // Cores para eventos de outros comerciais (o próprio usa sempre teal).
@@ -211,14 +218,14 @@ export default function CalendarPage() {
                               ev.stopPropagation();
                               openEvent(e);
                             }}
-                            title={`${e.time ? e.time + " · " : ""}${e.title}${teamCalendar && e.ownerName ? " — " + e.ownerName : ""}`}
+                            title={`${e.time ? e.time + " · " : ""}${displayTitle(e)}${teamCalendar && e.ownerName ? " — " + e.ownerName : ""}`}
                             className={cn(
                               "relative block w-full truncate rounded border-l-2 px-1 py-0.5 text-left text-[10px] font-semibold leading-tight hover:brightness-95 sm:px-1.5 sm:text-[11px]",
                               c.chip,
                             )}
                           >
                             <span className="hidden sm:inline">{e.time && <span className="opacity-70">{e.time} </span>}</span>
-                            {e.title}
+                            {displayTitle(e)}
                           </button>
                         );
                       })}
@@ -264,6 +271,7 @@ export default function CalendarPage() {
               {(upcoming.data as Ev[]).map((e) => {
                 const c = colorFor(e.ownerId);
                 const rel = relativeDay(e.date);
+                const clientLabel = contactName(e) ? null : e.clientName;
                 return (
                   <li key={e.id}>
                     <button onClick={() => openEvent(e)} className="flex w-full gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/60">
@@ -280,11 +288,11 @@ export default function CalendarPage() {
                             </span>
                           )}
                         </span>
-                        <span className="mt-0.5 block truncate text-sm font-semibold">{e.title}</span>
-                        {(e.clientName || (teamCalendar && e.ownerName)) && (
+                        <span className="mt-0.5 block truncate text-sm font-semibold">{displayTitle(e)}</span>
+                        {(clientLabel || (teamCalendar && e.ownerName)) && (
                           <span className="mt-0.5 block truncate text-xs text-muted-foreground">
-                            {e.clientName}
-                            {e.clientName && teamCalendar && e.ownerName && " · "}
+                            {clientLabel}
+                            {clientLabel && teamCalendar && e.ownerName && " · "}
                             {teamCalendar && e.ownerName && (
                               <span className="inline-flex items-center gap-0.5">
                                 <User className="inline size-3" /> {e.ownerName}

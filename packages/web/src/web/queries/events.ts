@@ -20,6 +20,10 @@ export function useCreateEvent() {
   const inv = useInv();
   return useMutation(orpc.events.create.mutationOptions({ onSuccess: inv }));
 }
+export function useScheduleContact() {
+  const inv = useInv();
+  return useMutation(orpc.events.scheduleContact.mutationOptions({ onSuccess: inv }));
+}
 export function useUpdateEvent() {
   const inv = useInv();
   return useMutation(orpc.events.update.mutationOptions({ onSuccess: inv }));
