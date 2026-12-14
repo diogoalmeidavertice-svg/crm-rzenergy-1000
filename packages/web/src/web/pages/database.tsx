@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowRight, Download, FileSpreadsheet, Plus, Upload, X } from "lucide-react";
+import { ArrowRight, Check, Download, FileSpreadsheet, Plus, Upload, X } from "lucide-react";
 import { Link } from "wouter";
 import { PageHeader } from "../components/layout";
 import { Spinner } from "../components/status";
@@ -20,6 +20,7 @@ export default function DatabasePage() {
   const [owner, setOwner] = useState("");
   const [mode, setMode] = useState<ImportAllocation["mode"]>("all");
   const [quotas, setQuotas] = useState<Quota[]>([]);
+  const [appliedQuotas, setAppliedQuotas] = useState<Quota[] | null>(null);
   const [selected, setSelected] = useState(new Set<number>());
   const [manual, setManual] = useState(new Map<number, number>());
   const [groupOwner, setGroupOwner] = useState("");
@@ -36,11 +37,16 @@ export default function DatabasePage() {
   const quotaOverflow = quotaTotal > rows.length;
   const quotaInvalid = quotas.some((q) => !q.owner || !names.has(Number(q.owner)) || !Number.isInteger(Number(q.count)) || Number(q.count) < 1);
   const invalidOwner = mode === "all" ? !!owner && !names.has(Number(owner)) : mode === "manual" && [...manual.values()].some((id) => !names.has(id));
+  const quotasApplied = appliedQuotas === quotas;
+  const canApplyQuotas = !!quotas.length && !quotaInvalid && !quotaOverflow;
+  const canImport = !busy && !!rows.length && !preview?.errors.length && !invalidOwner
+    && (mode !== "quantity" || (canApplyQuotas && quotasApplied))
+    && (mode !== "manual" || !selected.size);
   const teamOptions = (exclude = new Set<string>()) => team.filter((u) => !exclude.has(String(u.id)))
     .map((u) => <option value={u.id} key={u.id}>{u.name} · {ROLE_LABEL[u.role]}</option>);
 
   const resetAllocation = () => {
-    setMode("all"); setOwner(""); setQuotas([]); setManual(new Map()); setSelected(new Set()); setGroupOwner("");
+    setMode("all"); setOwner(""); setQuotas([]); setAppliedQuotas(null); setManual(new Map()); setSelected(new Set()); setGroupOwner("");
   };
   const editQuota = (key: number, change: Partial<Pick<Quota, "owner" | "count">>) => {
     setQuotas((current) => current.map((q) => q.key === key ? { ...q, ...change } : q));
@@ -78,7 +84,7 @@ export default function DatabasePage() {
   };
 
   const save = async () => {
-    if (!preview?.rows.length || preview.errors.length || busy) return;
+    if (!preview || !canImport) return;
     setError("");
     const allocation: ImportAllocation = mode === "quantity"
       ? { mode, quotas: quotas.map((q) => ({ ownerId: Number(q.owner), count: Number(q.count) })) }
@@ -135,7 +141,7 @@ export default function DatabasePage() {
               <h2 className="font-bold">Pré-visualização</h2>
               <p className="mt-1 text-sm text-muted-foreground">{rows.length} cliente(s) para importar. Percorra a tabela para ver todas as linhas válidas. Os duplicados serão ignorados sem alterar fichas existentes.</p>
             </div>
-            <Button onClick={save} disabled={busy || !rows.length || !!preview.errors.length || invalidOwner || (mode === "quantity" && (quotaInvalid || quotaOverflow)) || (mode === "manual" && selected.size > 0)}>
+            <Button onClick={save} disabled={!canImport}>
               {importer.isPending ? <Spinner /> : <Upload />} {importer.isPending ? "A importar…" : "Confirmar importação"}
             </Button>
           </div>
@@ -186,8 +192,19 @@ export default function DatabasePage() {
                 <div className="flex flex-wrap items-center gap-3">
                   <Button variant="outline" size="sm" disabled={busy || quotas.length >= team.length || quotas.length >= rows.length}
                     onClick={() => setQuotas((current) => [...current, { key: (current.at(-1)?.key ?? 0) + 1, owner: "", count: "" }])}><Plus /> Adicionar responsável</Button>
-                  <span className="text-sm text-muted-foreground" aria-live="polite">{quotaTotal} de {rows.length} clientes planeados</span>
+                  <Button size="sm" disabled={busy || !canApplyQuotas || quotasApplied} onClick={() => setAppliedQuotas(quotas)}>
+                    <Check /> Atribuir por quantidade
+                  </Button>
                 </div>
+                <p className="text-sm text-muted-foreground" aria-live="polite">
+                  {quotaTotal} de {rows.length} clientes planeados. {quotasApplied && canApplyQuotas
+                    ? "Distribuição aplicada à pré-visualização. Confirme a importação para guardar."
+                    : "Aplique a distribuição antes de confirmar a importação."}
+                </p>
+                {quotasApplied && canApplyQuotas && <ul className="flex flex-wrap gap-2" aria-label="Distribuição planeada">
+                  {quotas.map((q) => <li key={q.key} className="rounded-full bg-primary/10 px-3 py-1 text-sm">{names.get(Number(q.owner))}: <b>{Number(q.count)}</b></li>)}
+                  {quotaTotal < rows.length && <li className="rounded-full bg-muted px-3 py-1 text-sm">Sem responsável: <b>{rows.length - quotaTotal}</b></li>}
+                </ul>}
                 {quotaOverflow && <p role="alert" className="text-sm text-red-600">As quantidades ultrapassam o total de clientes no Excel.</p>}
               </div>}
               {mode === "manual" && <div className="space-y-2">
