@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { Mail, Pencil, Plus, ScrollText } from "lucide-react";
+import { ChevronDown, Mail, Pencil, Plus, ScrollText } from "lucide-react";
 import { SCRIPT_BODY_LIMIT, SCRIPT_HEADING_LIMIT, SCRIPT_KINDS, type ScriptKind } from "../../api/shared/script-templates";
 import { useFeedback } from "../components/feedback";
 import { PageHeader } from "../components/layout";
@@ -84,16 +84,17 @@ function TemplatePanel({ kind, shown, isAdmin }: { kind: ScriptKind; shown: bool
       ) : list.data?.length ? (
         <div className="space-y-3">
           {list.data.map((entry) => (
-            <article key={entry.id} className="card p-4 sm:p-5">
-              <div className="mb-3 flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  {kind === "email" && <span className="label mb-0.5">Assunto</span>}
-                  <h3 className="font-bold wrap-anywhere">{entry.heading}</h3>
-                </div>
+            <details key={entry.id} name={`script-entries-${kind}`} className="card group overflow-hidden open:border-primary/35">
+              <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 px-4 py-3 text-sm font-bold transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary group-open:bg-primary/5 sm:px-5 [&::-webkit-details-marker]:hidden">
+                <section.icon className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                <span className="min-w-0 flex-1 wrap-anywhere">{entry.heading}</span>
+                <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" aria-hidden="true" />
+              </summary>
+              <div className="space-y-3 border-t border-border px-4 py-4 sm:px-5">
+                <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">{entry.body}</p>
                 {isAdmin && <Button type="button" variant="outline" size="sm" disabled={!!draft} aria-label={`Editar: ${entry.heading}`} onClick={() => openEditor(entry)}><Pencil aria-hidden="true" />Editar</Button>}
               </div>
-              <p className="whitespace-pre-wrap wrap-anywhere text-sm leading-relaxed">{entry.body}</p>
-            </article>
+            </details>
           ))}
         </div>
       ) : (
