@@ -3,8 +3,9 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import { clientImportBatches, clients, users } from "../database/schema";
+import { deleteClientRecords } from "../lib/delete-clients";
 import { adminOnly } from "../middleware/auth";
-import { IMPORT_BATCH_NAME_MAX, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importRow, type ImportRow } from "../shared/client-import";
+import { IMPORT_BATCH_NAME_MAX, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importBatchId, importRow, type ImportRow } from "../shared/client-import";
 
 const importRows = z.array(importRow).min(1).max(IMPORT_MAX_ROWS);
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -44,6 +45,23 @@ async function findDuplicates(store: Pick<typeof db, "select">, rows: ImportRow[
 export const clientImport = {
   listBatches: adminOnly.handler(() => db.select().from(clientImportBatches)
     .orderBy(desc(clientImportBatches.createdAt), desc(clientImportBatches.id))),
+  deleteBatch: adminOnly.input(z.object({ id: importBatchId, mode: z.enum(["keep", "delete"]) }))
+    .handler(({ input }) => db.transaction(async (tx) => {
+      const batchWhere = eq(clientImportBatches.id, input.id);
+      const [batch] = await tx.select({ id: clientImportBatches.id }).from(clientImportBatches).where(batchWhere);
+      if (!batch) throw new ORPCError("NOT_FOUND", { message: "Base importada não encontrada." });
+
+      const members = eq(clients.importBatchId, input.id);
+      let deleted = 0;
+      if (input.mode === "keep") {
+        await tx.update(clients).set({ importBatchId: null }).where(members);
+      } else {
+        const ids = await tx.select({ id: clients.id }).from(clients).where(members);
+        deleted = await deleteClientRecords(tx, ids.map(({ id }) => id));
+      }
+      await tx.delete(clientImportBatches).where(batchWhere);
+      return { deleted };
+    })),
   check: adminOnly.input(z.object({ rows: importRows })).handler(async ({ input }) => {
     validateRows(input);
     const duplicates = await findDuplicates(db, input.rows);

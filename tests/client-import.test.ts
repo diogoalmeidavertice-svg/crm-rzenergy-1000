@@ -20,7 +20,10 @@ test("Excel imports preserve duplicate choices and quotas in separate named batc
         email TEXT DEFAULT '', address TEXT DEFAULT '', cpe TEXT DEFAULT '', cui TEXT DEFAULT '', potencia TEXT DEFAULT '',
         escalao TEXT DEFAULT '', services TEXT DEFAULT '', consumption TEXT DEFAULT '', status TEXT DEFAULT 'em_espera',
         owner_id INTEGER, created_by_id INTEGER, notes TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER);
+      CREATE TABLE reports (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL);
+      CREATE TABLE events (id INTEGER PRIMARY KEY, client_id INTEGER);
     `);
+    sqlite.exec(await Bun.file(new URL("../migrations/001-client-pdfs.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/004-client-import-batches.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
@@ -100,6 +103,38 @@ test("Excel imports preserve duplicate choices and quotas in separate named batc
     expect(filtered.total).toBe(82);
     expect(filtered.items.every((r: { name: string }) => r.name.startsWith("include-all-"))).toBe(true);
     expect(sqlite.query("SELECT count(*) AS n FROM clients WHERE cpe LIKE 'include-all-%' AND import_batch_id IS NULL").get()).toEqual({ n: 90 });
+
+    const remove = (id: string, mode: string, token = admin) => request("clientImport/deleteBatch", { id, mode }, token);
+    expect((await remove(first.batch.id, "delete", "")).status).toBe(401);
+    expect((await remove(first.batch.id, "delete", sales)).status).toBe(403);
+    expect((await request("clientImport/deleteBatch", { id: first.batch.id })).status).toBe(400);
+
+    const freshId = sqlite.query<{ id: number }, [string]>("SELECT id FROM clients WHERE import_batch_id = ? LIMIT 1").get(first.batch.id)!.id;
+    const targetId = sqlite.query<{ id: number }, [string]>("SELECT id FROM clients WHERE import_batch_id = ? LIMIT 1").get(last.batch.id)!.id;
+    for (const id of [freshId, targetId]) {
+      sqlite.query("INSERT INTO reports (id, client_id) VALUES (?, ?)").run(id, id);
+      sqlite.query("INSERT INTO events (id, client_id) VALUES (?, ?)").run(id, id);
+      sqlite.query("INSERT INTO client_pdfs (id, client_id, slot, name, size) VALUES (?, ?, 1, 'Teste.pdf', 10)").run(String(id), id);
+    }
+
+    const keep = await remove(first.batch.id, "keep");
+    expect(keep.status).toBe(200);
+    expect((await keep.json()).json).toEqual({ deleted: 0 });
+    expect(getOwners("fresh")).toEqual([...Array(50).fill(1), ...Array(82).fill(2)]);
+    expect(sqlite.query("SELECT count(*) AS n FROM clients WHERE cpe LIKE 'fresh-%' AND import_batch_id IS NULL").get()).toEqual({ n: 132 });
+
+    const purge = await remove(last.batch.id, "delete");
+    expect(purge.status).toBe(200);
+    expect((await purge.json()).json).toEqual({ deleted: 132 });
+    expect(getOwners("include-all")).toEqual(Array(90).fill(1)); // Original duplicates survive.
+    expect(getOwners("mixed")).toEqual([...Array(111).fill(1), ...Array(21).fill(2)]);
+    expect(sqlite.query("SELECT client_id FROM reports").all()).toEqual([{ client_id: freshId }]);
+    expect(sqlite.query("SELECT client_id FROM client_pdfs").all()).toEqual([{ client_id: freshId }]);
+    expect(sqlite.query("SELECT client_id FROM events ORDER BY id").all()).toEqual([{ client_id: freshId }, { client_id: null }]);
+    expect((await remove(last.batch.id, "delete")).status).toBe(404);
+    const remaining = (await (await request("clientImport/listBatches", undefined)).json()).json;
+    expect(remaining.map((b: { id: string }) => b.id).sort()).toEqual(batches.map((b: { id: string }) => b.id)
+      .filter((id: string) => id !== first.batch.id && id !== last.batch.id).sort());
   } finally {
     for (const [key, value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[key];

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
 import { adminOnly, authed } from "../middleware/auth";
+import { deleteClientRecords } from "../lib/delete-clients";
 import type { SessionUser } from "../lib/session";
 import { importBatchId } from "../shared/client-import";
 import { PAGE_SIZE, SERVICES, STATUSES, type Service } from "../shared/constants";
@@ -53,20 +54,7 @@ async function assertUser(id: number) {
 }
 
 async function deleteClients(ids: number[]) {
-  const uniqueIds = [...new Set(ids)];
-  return db.transaction(async (tx) => {
-    let deleted = 0;
-    for (let i = 0; i < uniqueIds.length; i += 100) {
-      const batch = uniqueIds.slice(i, i + 100);
-      await tx.delete(T.reports).where(inArray(T.reports.clientId, batch));
-      await tx.update(T.events).set({ clientId: null }).where(inArray(T.events.clientId, batch));
-      // Remove the attachment records before deleting the client, even if SQLite FK enforcement is off.
-      await tx.delete(T.clientPdfs).where(inArray(T.clientPdfs.clientId, batch));
-      const rows = await tx.delete(T.clients).where(inArray(T.clients.id, batch)).returning({ id: T.clients.id });
-      deleted += rows.length;
-    }
-    return { ok: true, deleted };
-  });
+  return db.transaction(async (tx) => ({ ok: true, deleted: await deleteClientRecords(tx, ids) }));
 }
 
 export const clients = {

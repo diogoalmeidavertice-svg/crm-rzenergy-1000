@@ -46,6 +46,14 @@ export function useImportClients() {
 export function useClientImportBatches(enabled = true) {
   return useQuery(orpc.clientImport.listBatches.queryOptions({ enabled }));
 }
+export function useDeleteClientImportBatch() {
+  const inv = useInv();
+  const qc = useQueryClient();
+  return useMutation(orpc.clientImport.deleteBatch.mutationOptions({ onSuccess: () => Promise.all([
+    inv(), qc.invalidateQueries({ queryKey: orpc.dashboard.key() }),
+    qc.invalidateQueries({ queryKey: orpc.clientImport.listBatches.key() }),
+  ]) }));
+}
 export function useCheckClientImport() {
   return useMutation(orpc.clientImport.check.mutationOptions());
 }

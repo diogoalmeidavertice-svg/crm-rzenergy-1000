@@ -1,10 +1,12 @@
 import { useState } from "react";
-import { ArrowRight, Check, Download, FileSpreadsheet, Plus, Upload, X } from "lucide-react";
+import { ArrowRight, Check, Download, FileSpreadsheet, Plus, Trash2, Upload, X } from "lucide-react";
 import { Link } from "wouter";
+import { useFeedback } from "../components/feedback";
 import { PageHeader } from "../components/layout";
 import { Spinner } from "../components/status";
 import { Button } from "../components/ui/button";
-import { useCheckClientImport, useClientImportBatches, useImportClients } from "../queries/clients";
+import { Modal } from "../components/ui/modal";
+import { useCheckClientImport, useClientImportBatches, useDeleteClientImportBatch, useImportClients } from "../queries/clients";
 import { useUsers } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { readClientExcel } from "../lib/client-excel";
@@ -17,10 +19,14 @@ type Quota = { key: number; owner: string; count: string };
 type DuplicateCheck = { newCount: number; duplicates: number[] };
 
 export default function DatabasePage() {
+  const { toast } = useFeedback();
   const users = useUsers();
   const importer = useImportClients();
   const checker = useCheckClientImport();
   const batches = useClientImportBatches();
+  const deleteBatch = useDeleteClientImportBatch();
+  const [batchToDelete, setBatchToDelete] = useState<{ id: string; name: string } | null>(null);
+  const [deleteMode, setDeleteMode] = useState<"keep" | "delete" | null>(null);
   const [owner, setOwner] = useState("");
   const [mode, setMode] = useState<ImportAllocation["mode"]>("all");
   const [quotas, setQuotas] = useState<Quota[]>([]);
@@ -147,6 +153,19 @@ export default function DatabasePage() {
         setAppliedQuotas(null);
       }
       setError(errorMessage(e));
+    }
+  };
+
+  const removeBatch = async () => {
+    if (!batchToDelete || !deleteMode || deleteBatch.isPending) return;
+    try {
+      const { deleted } = await deleteBatch.mutateAsync({ id: batchToDelete.id, mode: deleteMode });
+      if (result?.batch.id === batchToDelete.id) importer.reset();
+      setBatchToDelete(null);
+      toast(deleteMode === "keep" ? "Base eliminada. Os clientes foram mantidos no CRM." :
+        `Base eliminada. ${deleted} ${deleted === 1 ? "cliente eliminado" : "clientes eliminados"}.`);
+    } catch {
+      // Keep the dialog open to show the error and allow retrying.
     }
   };
 
@@ -344,10 +363,38 @@ export default function DatabasePage() {
               <p className="break-words text-sm font-semibold">{batch.name}</p>
               <p className="text-xs text-muted-foreground">{batch.createdAt.toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Lisbon" })} · {batch.importedCount} {batch.importedCount === 1 ? "cliente importado" : "clientes importados"}</p>
             </div>
-            <Button asChild variant="outline" size="sm"><Link to={batchUrl(batch.id)} aria-label={`Ver clientes da base ${batch.name}`}>Ver clientes <ArrowRight /></Link></Button>
+            <div className="flex flex-wrap gap-2">
+              <Button asChild variant="outline" size="sm"><Link to={batchUrl(batch.id)} aria-label={`Ver clientes da base ${batch.name}`}>Ver clientes <ArrowRight /></Link></Button>
+              <Button variant="outline" size="sm" className="text-destructive" aria-label={`Eliminar base ${batch.name}`} disabled={busy || deleteBatch.isPending}
+                onClick={() => { deleteBatch.reset(); setDeleteMode(null); setBatchToDelete(batch); }}><Trash2 /> Eliminar base</Button>
+            </div>
           </li>)}
         </ul>}
       </section>
+      <Modal open={!!batchToDelete} onClose={() => { if (!deleteBatch.isPending) setBatchToDelete(null); }} title="Eliminar base importada" size="sm">
+        {batchToDelete && <div className="space-y-4">
+          <p className="break-words text-sm text-muted-foreground">A base <strong>{batchToDelete.name}</strong> será removida do histórico. Escolha o que fazer com os clientes desta base.</p>
+          <fieldset className="space-y-2" disabled={deleteBatch.isPending}>
+            <legend className="mb-2 text-sm font-semibold">O que fazer com os clientes?</legend>
+            <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
+              <input type="radio" className="mt-1 accent-primary" name="delete-batch-mode" aria-label="Manter os clientes" checked={deleteMode === "keep"} onChange={() => setDeleteMode("keep")} />
+              <span><strong className="block">Manter os clientes</strong><span className="text-muted-foreground">As fichas e os responsáveis mantêm-se no CRM. Só perdem a associação a esta base.</span></span>
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm">
+              <input type="radio" className="mt-1 accent-primary" name="delete-batch-mode" aria-label="Eliminar também os clientes" checked={deleteMode === "delete"} onChange={() => setDeleteMode("delete")} />
+              <span><strong className="block">Eliminar também os clientes</strong><span className="text-muted-foreground">Elimina as fichas e os respetivos reports. Os eventos mantêm-se, mas deixam de estar associados às fichas. Esta ação não pode ser anulada.</span></span>
+            </label>
+          </fieldset>
+          {deleteBatch.error && <p role="alert" className="text-sm text-destructive">{errorMessage(deleteBatch.error)}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button variant="outline" disabled={deleteBatch.isPending} onClick={() => setBatchToDelete(null)}>Cancelar</Button>
+            <Button variant="destructive" disabled={!deleteMode || deleteBatch.isPending} onClick={() => void removeBatch()}>
+              {deleteBatch.isPending ? <Spinner /> : <Trash2 />}
+              {deleteMode === "delete" ? "Eliminar base e clientes" : deleteMode === "keep" ? "Eliminar só a base" : "Confirmar eliminação"}
+            </Button>
+          </div>
+        </div>}
+      </Modal>
     </>
   );
 }
