@@ -52,10 +52,11 @@ A aplicação abre numa janela própria e usa a mesma conta e base de dados do s
 ## Base de Dados — importar clientes
 
 - Em **Base de Dados**, um administrador pode descarregar o modelo Excel, selecionar um ficheiro `.xlsx` e verificar a pré-visualização antes de confirmar. Usa-se a primeira folha, com os cabeçalhos na primeira linha e até 1 000 clientes por ficheiro. O ficheiro é lido no navegador; só as linhas validadas são enviadas ao servidor para verificar duplicados e para confirmar a importação.
+- Preencha **Nome da base de dados** para cada Excel (por exemplo, `BTN Negocio - Esposende`). Cada importação fica separada no **Histórico de importações**, mesmo que reutilize um nome. Os administradores podem abrir ou filtrar os clientes por base. Fichas anteriores não são agrupadas automaticamente.
 - Colunas: **Nome / Empresa** (obrigatória), NIF, Telefone, Email, Morada, CPE, CUI, Potência, Escalão e Observações. Mantenha NIF, telefone, CPE e CUI como texto para preservar zeros à esquerda.
 - Um CPE ou CUI repetido é assinalado como duplicado. Na ausência de ambos, comparam-se nome/empresa, NIF, telefone, email e morada com outros registos sem estes códigos. Os duplicados são ignorados por defeito. Na pré-visualização, marque os que pretende incluir ou use os botões para incluir ou ignorar todos. Cada duplicado incluído cria uma nova ficha; a importação nunca sobrescreve clientes existentes.
 - Atribua toda a lista a uma pessoa, indique quantidades por responsável (por ordem do Excel, contando só as linhas a importar) ou selecione linhas para atribuir em grupo. No modo por quantidade, clique em **Atribuir por quantidade** para validar a distribuição antes de confirmar. Se não houver linhas a importar suficientes, ajuste as quantidades; não é feita uma distribuição parcial. As restantes ficam sem responsável. O resultado mostra os totais reais por pessoa. Para distribuir mais tarde, use **Clientes sem responsável**, selecione as fichas e escolha **Atribuir selecionados**. O funcionário encontra os seus clientes na aba **Clientes**.
-- Antes de publicar esta versão numa base de dados existente, aplique uma vez a migração aditiva `migrations/002-client-energy-fields.sql`.
+- Numa base de dados existente, aplique as migrações em falta por ordem, incluindo `migrations/004-client-import-batches.sql` para suportar bases com nome.
 
 ## Utilizadores — perfis e acesso
 

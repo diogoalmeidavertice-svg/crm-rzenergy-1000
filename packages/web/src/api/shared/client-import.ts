@@ -2,6 +2,8 @@ import { z } from "zod";
 
 export const IMPORT_MAX_ROWS = 1000;
 export const IMPORT_MAX_BYTES = 2 * 1024 * 1024;
+export const IMPORT_BATCH_NAME_MAX = 120;
+export const importBatchId = z.uuid();
 export const IMPORT_COLUMNS = {
   name: { label: "Nome / Empresa", length: 200, aliases: ["Nome", "Empresa", "Nome do cliente", "Cliente", "Nome da empresa"] },
   nif: { label: "NIF", length: 30, aliases: ["NIPC", "Contribuinte", "Nº Contribuinte"] },

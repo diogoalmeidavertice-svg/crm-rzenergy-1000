@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-test("quantity import writes 50/82 only when the checked Excel lines can fulfil the quotas", async () => {
+test("Excel imports preserve duplicate choices and quotas in separate named batches", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rz-quantity-"));
   const path = join(dir, "test.sqlite");
   const sqlite = new Database(path);
@@ -21,15 +21,18 @@ test("quantity import writes 50/82 only when the checked Excel lines can fulfil 
         escalao TEXT DEFAULT '', services TEXT DEFAULT '', consumption TEXT DEFAULT '', status TEXT DEFAULT 'em_espera',
         owner_id INTEGER, created_by_id INTEGER, notes TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER);
     `);
+    sqlite.exec(await Bun.file(new URL("../migrations/004-client-import-batches.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
     const sales = await signSession(3, 0);
-    const rpc = (method: "check" | "import", input: unknown, token = admin) => app.request(`/api/rpc/clientImport/${method}`, {
+    const request = (path: string, input: unknown, token = admin) => app.request(`/api/rpc/${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ json: input }),
     });
+    const rpc = (method: "check" | "import", input: object, token = admin) => request(`clientImport/${method}`,
+      method === "import" ? { batchName: "BTN Negocio - Esposende", ...input } : input, token);
     const rowsFor = (prefix: string) => Array.from({ length: 132 }, (_, i) => ({
       line: i + 2, name: `${prefix}-${i}`, cpe: `${prefix}-${i}`, cui: "", nif: "",
       phone: "", email: "", address: "", potencia: "", escalao: "", notes: "",
@@ -43,11 +46,13 @@ test("quantity import writes 50/82 only when the checked Excel lines can fulfil 
     expect((await rpc("check", { rows }, sales)).status).toBe(403);
     expect((await rpc("import", { rows, ownerId: 1 })).status).toBe(400);
     expect((await rpc("import", { rows, allocation })).status).toBe(400);
+    expect((await rpc("import", { rows, allocation, checkedDuplicates: [], batchName: "   " })).status).toBe(400);
     expect((await (await rpc("check", { rows })).json()).json).toEqual({ newCount: 132, duplicates: [] });
     expect(getOwners("fresh")).toEqual([]);
     const success = await rpc("import", { rows, allocation, checkedDuplicates: [] });
     expect(success.status).toBe(200);
-    expect((await success.json()).json.assigned.map((u: { count: number }) => u.count)).toEqual([50, 82]);
+    const first = (await success.json()).json;
+    expect(first.assigned.map((u: { count: number }) => u.count)).toEqual([50, 82]);
     expect(getOwners("fresh")).toEqual([...Array(50).fill(1), ...Array(82).fill(2)]);
 
     const mixed = rowsFor("mixed");
@@ -79,10 +84,22 @@ test("quantity import writes 50/82 only when the checked Excel lines can fulfil 
     const full = rowsFor("include-all");
     for (const row of full.slice(0, 90)) seed.run(row.name, row.cpe);
     const fullCheck = (await (await rpc("check", { rows: full })).json()).json;
-    const fullResponse = await rpc("import", { rows: full, allocation, checkedDuplicates: fullCheck.duplicates, includeDuplicates: fullCheck.duplicates });
+    const fullResponse = await rpc("import", { batchName: "  BTN Negocio - Braga  ", rows: full, allocation, checkedDuplicates: fullCheck.duplicates, includeDuplicates: fullCheck.duplicates });
     expect(fullResponse.status).toBe(200);
-    expect((await fullResponse.json()).json).toMatchObject({ imported: 132, duplicates: [], importedDuplicates: 90, assigned: [{ count: 50 }, { count: 82 }] });
+    const last = (await fullResponse.json()).json;
+    expect(last).toMatchObject({ batch: { name: "BTN Negocio - Braga" }, imported: 132, duplicates: [], importedDuplicates: 90, assigned: [{ count: 50 }, { count: 82 }] });
     expect(getOwners("include-all")).toEqual([...Array(140).fill(1), ...Array(82).fill(2)]);
+    expect(last.batch.id).not.toBe(first.batch.id);
+    expect((await request("clientImport/listBatches", undefined, "")).status).toBe(401);
+    expect((await request("clientImport/listBatches", undefined, sales)).status).toBe(403);
+    const batches = (await (await request("clientImport/listBatches", undefined)).json()).json;
+    expect(batches).toHaveLength(4);
+    expect(batches.find((b: { id: string }) => b.id === first.batch.id)).toMatchObject({ name: "BTN Negocio - Esposende", importedCount: 132 });
+    expect((await request("clients/list", { importBatchId: last.batch.id }, sales)).status).toBe(403);
+    const filtered = (await (await request("clients/list", { importBatchId: last.batch.id, ownerId: 2 })).json()).json;
+    expect(filtered.total).toBe(82);
+    expect(filtered.items.every((r: { name: string }) => r.name.startsWith("include-all-"))).toBe(true);
+    expect(sqlite.query("SELECT count(*) AS n FROM clients WHERE cpe LIKE 'include-all-%' AND import_batch_id IS NULL").get()).toEqual({ n: 90 });
   } finally {
     for (const [key, value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[key];

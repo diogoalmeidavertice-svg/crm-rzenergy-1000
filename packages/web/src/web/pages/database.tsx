@@ -4,14 +4,15 @@ import { Link } from "wouter";
 import { PageHeader } from "../components/layout";
 import { Spinner } from "../components/status";
 import { Button } from "../components/ui/button";
-import { useCheckClientImport, useImportClients } from "../queries/clients";
+import { useCheckClientImport, useClientImportBatches, useImportClients } from "../queries/clients";
 import { useUsers } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { readClientExcel } from "../lib/client-excel";
 import { ROLE_LABEL } from "../../api/shared/constants";
-import { IMPORT_COLUMNS, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importColumns, type ImportAllocation } from "../../api/shared/client-import";
+import { IMPORT_BATCH_NAME_MAX, IMPORT_COLUMNS, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importColumns, type ImportAllocation } from "../../api/shared/client-import";
 
 const pendingUrl = "/clientes?atribuicao=pendente";
+const batchUrl = (id: string) => `/clientes?base=${id}`;
 type Quota = { key: number; owner: string; count: string };
 type DuplicateCheck = { newCount: number; duplicates: number[] };
 
@@ -19,6 +20,7 @@ export default function DatabasePage() {
   const users = useUsers();
   const importer = useImportClients();
   const checker = useCheckClientImport();
+  const batches = useClientImportBatches();
   const [owner, setOwner] = useState("");
   const [mode, setMode] = useState<ImportAllocation["mode"]>("all");
   const [quotas, setQuotas] = useState<Quota[]>([]);
@@ -29,6 +31,7 @@ export default function DatabasePage() {
   const [manual, setManual] = useState(new Map<number, number>());
   const [groupOwner, setGroupOwner] = useState("");
   const [fileName, setFileName] = useState("");
+  const [batchName, setBatchName] = useState("");
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof readClientExcel>> | null>(null);
@@ -47,7 +50,7 @@ export default function DatabasePage() {
   const quotaShortfall = !!duplicateCheck && quotaTotal > importCount;
   const quotasApplied = appliedQuotas === quotas;
   const canApplyQuotas = !!duplicateCheck && !!quotas.length && !quotaInvalid && !quotaShortfall && !preview?.errors.length;
-  const canImport = !busy && importCount > 0 && !preview?.errors.length && !invalidOwner
+  const canImport = !busy && !!batchName.trim() && importCount > 0 && !preview?.errors.length && !invalidOwner
     && (mode !== "quantity" || (canApplyQuotas && quotasApplied))
     && (mode !== "manual" || !selected.size);
   const teamOptions = (exclude = new Set<string>()) => team.filter((u) => !exclude.has(String(u.id)))
@@ -85,6 +88,7 @@ export default function DatabasePage() {
   const load = async (file: File) => {
     importer.reset();
     setFileName(file.name);
+    setBatchName("");
     setReading(true);
     setError("");
     setPreview(null);
@@ -125,7 +129,7 @@ export default function DatabasePage() {
       : mode === "manual"
         ? { mode, assignments: [...manual].map(([line, ownerId]) => ({ line, ownerId })) }
         : { mode, ownerId: owner ? Number(owner) : null };
-    const input = { rows: preview.rows, allocation, checkedDuplicates: duplicateCheck.duplicates, includeDuplicates: [...included] };
+    const input = { batchName: batchName.trim(), rows: preview.rows, allocation, checkedDuplicates: duplicateCheck.duplicates, includeDuplicates: [...included] };
     if (new TextEncoder().encode(JSON.stringify(input)).byteLength > IMPORT_MAX_BYTES) {
       setError("Os dados excedem 2 MB. Divida o Excel por ficheiros menores.");
       return;
@@ -134,6 +138,7 @@ export default function DatabasePage() {
       await importer.mutateAsync(input);
       setPreview(null);
       setFileName("");
+      setBatchName("");
       resetAllocation();
     } catch (e) {
       if ((e as { code?: string }).code === "CONFLICT") {
@@ -168,7 +173,12 @@ export default function DatabasePage() {
               onChange={(e) => { const file = e.currentTarget.files?.[0]; e.currentTarget.value = ""; if (file) void load(file); }} />
             <p className="mt-2 break-words text-xs text-muted-foreground">{fileName || "O nome ou a empresa é obrigatório. As restantes colunas são opcionais."}</p>
           </div>
-
+          <div>
+            <label id="database-batch-label" htmlFor="database-batch-name" className="label">Nome da base de dados</label>
+            <input id="database-batch-name" aria-labelledby="database-batch-label" className="field" value={batchName} maxLength={IMPORT_BATCH_NAME_MAX} required
+              placeholder="Ex.: BTN Negocio - Esposende" disabled={busy || !fileName} onChange={(e) => setBatchName(e.target.value)} />
+            <p className="mt-2 text-xs text-muted-foreground">Obrigatório. É o nome que aparece no histórico de importações.</p>
+          </div>
         </div>
         {reading && <output className="flex items-center gap-2 text-sm"><Spinner /> A ler o ficheiro…</output>}
         {error && <p role="alert" className="rounded-lg border border-red-600/30 bg-red-600/5 p-3 text-sm text-red-700 dark:text-red-300">{error}</p>}
@@ -310,6 +320,7 @@ export default function DatabasePage() {
       )}
       {result && <section className="card mt-5 p-4 sm:p-5">
         <h2 className="font-bold">Importação concluída</h2>
+        <p className="mt-1 break-words text-sm font-semibold">{result.batch.name}</p>
         <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">{result.imported} cliente(s) importado(s) · {result.duplicates.length} duplicado(s) ignorado(s)
           {result.importedDuplicates > 0 && ` · ${result.importedDuplicates} duplicado(s) incluído(s)`}
           {result.imported > 0 && ` · ${result.unassigned} sem responsável`}.</p>
@@ -320,8 +331,23 @@ export default function DatabasePage() {
           <summary className="cursor-pointer font-semibold">Ver linhas duplicadas ignoradas</summary>
           <p className="mt-1 text-muted-foreground">{result.duplicates.join(", ")}</p>
         </details>}
-        <Button className="mt-3" asChild variant="outline"><Link to={result.unassigned > 0 ? pendingUrl : "/clientes"}>Ver clientes <ArrowRight /></Link></Button>
+        <Button className="mt-3" asChild variant="outline"><Link to={batchUrl(result.batch.id)}>Ver clientes desta base <ArrowRight /></Link></Button>
       </section>}
+      <section className="card mt-5 space-y-3 p-4 sm:p-5" aria-label="Histórico de importações">
+        <h2 className="font-bold">Histórico de importações</h2>
+        {batches.isPending && <p className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner /> A carregar importações…</p>}
+        {batches.isError && <p role="alert" className="text-sm text-muted-foreground">Não foi possível carregar o histórico.</p>}
+        {batches.data?.length === 0 && <p className="text-sm text-muted-foreground">As próximas importações com nome aparecem aqui.</p>}
+        {!!batches.data?.length && <ul className="max-h-96 divide-y divide-border overflow-auto">
+          {batches.data.map((batch) => <li key={batch.id} className="flex flex-wrap items-center justify-between gap-2 py-3">
+            <div className="min-w-0">
+              <p className="break-words text-sm font-semibold">{batch.name}</p>
+              <p className="text-xs text-muted-foreground">{batch.createdAt.toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Lisbon" })} · {batch.importedCount} {batch.importedCount === 1 ? "cliente importado" : "clientes importados"}</p>
+            </div>
+            <Button asChild variant="outline" size="sm"><Link to={batchUrl(batch.id)} aria-label={`Ver clientes da base ${batch.name}`}>Ver clientes <ArrowRight /></Link></Button>
+          </li>)}
+        </ul>}
+      </section>
     </>
   );
 }

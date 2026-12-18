@@ -5,6 +5,7 @@ import { db } from "../database";
 import * as T from "../database/schema";
 import { adminOnly, authed } from "../middleware/auth";
 import type { SessionUser } from "../lib/session";
+import { importBatchId } from "../shared/client-import";
 import { PAGE_SIZE, SERVICES, STATUSES, type Service } from "../shared/constants";
 
 const clientInput = z.object({
@@ -77,6 +78,7 @@ export const clients = {
         service: z.enum(SERVICES).nullable().default(null),
         unassigned: z.boolean().optional(),
         ownerId: z.number().int().positive().optional(),
+        importBatchId: importBatchId.optional(),
         page: z.number().int().min(1).default(1),
       }),
     )
@@ -84,7 +86,10 @@ export const clients = {
       const conds: SQL[] = [];
       const scope = clientScope(context.user);
       if (scope) conds.push(scope);
+      if (input.importBatchId && context.user.role !== "admin")
+        throw new ORPCError("FORBIDDEN", { message: "Sem permissão para consultar bases importadas." });
       if (context.user.role === "admin") {
+        if (input.importBatchId) conds.push(eq(T.clients.importBatchId, input.importBatchId));
         if (input.unassigned) conds.push(isNull(T.clients.ownerId));
         else if (input.ownerId !== undefined) conds.push(eq(T.clients.ownerId, input.ownerId));
       }

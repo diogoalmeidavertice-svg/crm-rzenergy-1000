@@ -15,6 +15,13 @@ export const users = sqliteTable("users", {
     .$defaultFn(() => new Date()),
 });
 
+export const clientImportBatches = sqliteTable("client_import_batches", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  importedCount: integer("imported_count").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp" }).notNull().$defaultFn(() => new Date()),
+});
+
 export const clients = sqliteTable(
   "clients",
   {
@@ -33,6 +40,7 @@ export const clients = sqliteTable(
     status: text("status").notNull().default("em_espera"),
     ownerId: integer("owner_id"),
     createdById: integer("created_by_id"),
+    importBatchId: text("import_batch_id").references(() => clientImportBatches.id),
     notes: text("notes").notNull().default(""),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
@@ -41,7 +49,7 @@ export const clients = sqliteTable(
       .notNull()
       .$defaultFn(() => new Date()),
   },
-  (t) => [index("clients_owner_idx").on(t.ownerId), index("clients_creator_idx").on(t.createdById)],
+  (t) => [index("clients_owner_idx").on(t.ownerId), index("clients_creator_idx").on(t.createdById), index("clients_import_batch_idx").on(t.importBatchId)],
 );
 
 export const events = sqliteTable(

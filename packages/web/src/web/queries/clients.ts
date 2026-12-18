@@ -9,6 +9,7 @@ export type ClientFilters = {
   page: number;
   unassigned?: boolean;
   ownerId?: number;
+  importBatchId?: string;
 };
 
 export function useClients(f: ClientFilters) {
@@ -39,7 +40,11 @@ export function useImportClients() {
   const qc = useQueryClient();
   return useMutation(orpc.clientImport.import.mutationOptions({ onSuccess: () => Promise.all([
     inv(), qc.invalidateQueries({ queryKey: orpc.dashboard.key() }),
+    qc.invalidateQueries({ queryKey: orpc.clientImport.listBatches.key() }),
   ]) }));
+}
+export function useClientImportBatches(enabled = true) {
+  return useQuery(orpc.clientImport.listBatches.queryOptions({ enabled }));
 }
 export function useCheckClientImport() {
   return useMutation(orpc.clientImport.check.mutationOptions());

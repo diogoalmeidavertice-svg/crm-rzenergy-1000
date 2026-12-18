@@ -1,10 +1,10 @@
 import { ORPCError } from "@orpc/server";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
-import { clients, users } from "../database/schema";
+import { clientImportBatches, clients, users } from "../database/schema";
 import { adminOnly } from "../middleware/auth";
-import { IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importRow, type ImportRow } from "../shared/client-import";
+import { IMPORT_BATCH_NAME_MAX, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importRow, type ImportRow } from "../shared/client-import";
 
 const importRows = z.array(importRow).min(1).max(IMPORT_MAX_ROWS);
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
@@ -42,12 +42,15 @@ async function findDuplicates(store: Pick<typeof db, "select">, rows: ImportRow[
 }
 
 export const clientImport = {
+  listBatches: adminOnly.handler(() => db.select().from(clientImportBatches)
+    .orderBy(desc(clientImportBatches.createdAt), desc(clientImportBatches.id))),
   check: adminOnly.input(z.object({ rows: importRows })).handler(async ({ input }) => {
     validateRows(input);
     const duplicates = await findDuplicates(db, input.rows);
     return { newCount: input.rows.length - duplicates.length, duplicates };
   }),
   import: adminOnly.input(z.object({
+    batchName: z.string().trim().min(1, "Indique o nome da base de dados.").max(IMPORT_BATCH_NAME_MAX),
     rows: importRows,
     allocation: importAllocation.optional(),
     checkedDuplicates: z.array(importRow.shape.line).max(IMPORT_MAX_ROWS).optional(),
@@ -107,6 +110,8 @@ export const clientImport = {
         throw new ORPCError("BAD_REQUEST", { message: `Só há ${eligible.length} linhas a importar para ${requested} atribuições. Ajuste as quantidades.` });
       if (!eligible.length)
         throw new ORPCError("BAD_REQUEST", { message: "Não há linhas para importar. Se quiser, marque os duplicados que pretende incluir." });
+      const batch = { id: crypto.randomUUID(), name: input.batchName };
+      await tx.insert(clientImportBatches).values({ ...batch, importedCount: eligible.length });
       const values: (typeof clients.$inferInsert)[] = [];
       const quotas = allocation.mode === "quantity" ? allocation.quotas : [];
       let quotaIndex = 0;
@@ -122,13 +127,13 @@ export const clientImport = {
         }
         if (ownerId === null) unassigned++;
         else assigned.set(ownerId, (assigned.get(ownerId) ?? 0) + 1);
-        values.push({ ...row, services, ownerId, createdById: context.user.id });
+        values.push({ ...row, services, ownerId, createdById: context.user.id, importBatchId: batch.id });
       }
       for (let i = 0; i < values.length; i += 40) {
         await tx.insert(clients).values(values.slice(i, i + 40));
       }
       return {
-        imported: values.length, duplicates: skipped, importedDuplicates: included.size, unassigned,
+        batch, imported: values.length, duplicates: skipped, importedDuplicates: included.size, unassigned,
         ownerId: allocation.mode === "all" ? allocation.ownerId : null,
         assigned: ids.map((ownerId) => ({ ownerId, name: ownerNames.get(ownerId)!, count: assigned.get(ownerId) ?? 0 })),
       };
