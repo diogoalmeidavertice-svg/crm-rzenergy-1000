@@ -28,6 +28,8 @@ test("CRM integration: named imports, shared templates and internal chat", async
     sqlite.exec(await Bun.file(new URL("../migrations/004-client-import-batches.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/005-chat.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/006-script-templates.sql", import.meta.url)).text());
+    sqlite.exec(`INSERT INTO script_templates VALUES ('7ce0aa8e-4f00-4c48-a6a8-2ff98261a903', 'email', 'Assunto anterior', 'Corpo anterior', 0)`);
+    sqlite.exec(await Bun.file(new URL("../migrations/007-script-template-email-title.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
@@ -149,7 +151,7 @@ test("CRM integration: named imports, shared templates and internal chat", async
     };
     const templates = (action: string, input: object, token = admin) => request(`scriptTemplates/${action}`, input, token);
     const guiao = { kind: "script", heading: "Primeiro contacto", body: "Bom dia!\n\nComo posso ajudar?" };
-    const email = { kind: "email", heading: "Envio de informação", body: "Olá,\n\nSegue a informação pedida.\nCumprimentos" };
+    const email = { kind: "email", emailTitle: "Informação", heading: "Envio de informação", body: "Olá,\n\nSegue a informação pedida.\nCumprimentos" };
     for (const token of ["", inactive]) {
       expect((await templates("list", { kind: "script" }, token)).status).toBe(401);
       expect((await templates("save", guiao, token)).status).toBe(401);
@@ -160,24 +162,30 @@ test("CRM integration: named imports, shared templates and internal chat", async
     expect((await templates("save", { ...email, kind: "other" })).status).toBe(400);
     const firstScript = await resultOf(templates("save", guiao));
     const secondScript = await resultOf(templates("save", { ...guiao, heading: "Seguimento" }));
+    expect((await templates("save", { ...email, emailTitle: undefined })).status).toBe(400);
+    expect((await templates("save", { ...email, emailTitle: "   " })).status).toBe(400);
+    const [legacy] = await resultOf(templates("list", { kind: "email" }, sales));
+    expect(legacy).toMatchObject({ heading: "Assunto anterior", emailTitle: null, body: "Corpo anterior" });
+    await resultOf(templates("save", { ...legacy, kind: "email", emailTitle: "Modelo antigo" }));
+    expect(await resultOf(templates("list", { kind: "email" }, sales))).toEqual([{ ...legacy, emailTitle: "Modelo antigo" }]);
     const firstTemplate = await resultOf(templates("save", email));
-    const secondTemplate = await resultOf(templates("save", { ...email, heading: "Agradecimento" }));
+    const secondTemplate = await resultOf(templates("save", { ...email, emailTitle: "Agradecer", heading: "Agradecimento" }));
     for (const token of [sales, call]) {
       expect((await templates("save", email, token)).status).toBe(403);
       expect((await templates("save", { ...guiao, id: firstScript.id }, token)).status).toBe(403);
       expect(await resultOf(templates("list", { kind: "script" }, token))).toEqual(expect.arrayContaining([
-        { id: firstScript.id, heading: guiao.heading, body: guiao.body },
-        { id: secondScript.id, heading: "Seguimento", body: guiao.body },
+        { id: firstScript.id, heading: guiao.heading, emailTitle: null, body: guiao.body },
+        { id: secondScript.id, heading: "Seguimento", emailTitle: null, body: guiao.body },
       ]));
       expect(await resultOf(templates("list", { kind: "email" }, token))).toEqual(expect.arrayContaining([
-        { id: firstTemplate.id, heading: email.heading, body: email.body },
-        { id: secondTemplate.id, heading: "Agradecimento", body: email.body },
+        { id: firstTemplate.id, heading: email.heading, emailTitle: email.emailTitle, body: email.body },
+        { id: secondTemplate.id, heading: "Agradecimento", emailTitle: "Agradecer", body: email.body },
       ]));
     }
     expect((await templates("save", { ...email, id: firstScript.id })).status).toBe(404);
     await resultOf(templates("save", { ...email, id: firstTemplate.id, body: "Corpo revisto." }));
     expect(await resultOf(templates("list", { kind: "email" }, sales))).toEqual(expect.arrayContaining([
-      { id: firstTemplate.id, heading: email.heading, body: "Corpo revisto." },
+      { id: firstTemplate.id, heading: email.heading, emailTitle: email.emailTitle, body: "Corpo revisto." },
     ]));
 
     for (const [action, data] of Object.entries({ overview: undefined, messages: { peerId: null }, send: { peerId: null, body: "Teste" }, markRead: { peerId: null, through: 1 } })) {

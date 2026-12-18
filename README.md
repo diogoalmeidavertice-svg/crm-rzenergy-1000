@@ -72,6 +72,6 @@ Todos os utilizadores ativos podem escrever no **Canal Geral** e trocar mensagen
 Antes de publicar, aplique `migrations/005-chat.sql` à base de dados existente. Inativar uma conta não apaga as conversas, mas impede novos envios para essa conta. Eliminar a conta remove o seu histórico privado; as mensagens no Geral mantêm-se.
 ## SCRIPT — Guião e Email Tipo
 
-Todos os utilizadores autenticados podem consultar os textos partilhados. Só os administradores podem criar e editar guiões (título e texto) e modelos de email (assunto e corpo). Os modelos são guardados no CRM e não enviam emails.
+Todos os utilizadores autenticados podem consultar os textos partilhados. Só os administradores podem criar e editar guiões (título e texto) e modelos de email (título, assunto e corpo). Os modelos são guardados no CRM e não enviam emails.
 
-Antes de publicar numa instalação existente, aplique `migrations/006-script-templates.sql`.
+Antes de publicar numa instalação existente, aplique as migrações `006-script-templates.sql` e `007-script-template-email-title.sql` em falta. Os modelos anteriores continuam a mostrar o assunto no botão até receberem um título.

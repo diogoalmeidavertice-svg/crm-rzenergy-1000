@@ -115,6 +115,7 @@ export const scriptTemplates = sqliteTable("script_templates", {
   id: text("id").primaryKey().notNull(),
   kind: text("kind", { enum: SCRIPT_KINDS }).notNull(),
   heading: text("heading").notNull(),
+  emailTitle: text("email_title"),
   body: text("body").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 }, (t) => [index("script_templates_kind_updated_idx").on(t.kind, t.updatedAt, t.id)]);
