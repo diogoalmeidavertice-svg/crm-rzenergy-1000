@@ -1,12 +1,13 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Database, FileText, LayoutDashboard, LogOut, Menu, Moon, Sun, Users, UserCog, X } from "lucide-react";
+import { CalendarDays, Database, FileText, LayoutDashboard, LogOut, Menu, MessageCircle, Moon, Sun, Users, UserCog, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RZLogo, IberdrolaSeal } from "./brand";
 import { useMe } from "./me";
 import { useTheme } from "./theme";
 import { logout } from "../lib/session";
+import { useChatOverview } from "../queries/chat";
 
 import { ROLE_LABEL } from "../../api/shared/constants";
 
@@ -19,11 +20,21 @@ const NAV = [
   { to: "/utilizadores", label: "Utilizadores", icon: UserCog, admin: true },
 ];
 
+function ChatNav({ active, unread, close }: { active: boolean; unread: number; close?: () => void }) {
+  return <Link to="/chat" onClick={close} aria-current={active ? "page" : undefined}
+    aria-label={unread ? `Chat, ${unread} ${unread === 1 ? "mensagem por ler" : "mensagens por ler"}` : "Chat"}
+    className={cn("relative flex h-9 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2.5 text-sm font-semibold hover:bg-muted", active ? "bg-primary/10 text-primary" : "text-muted-foreground")}>
+    <MessageCircle className="size-4" /> <span className="hidden sm:inline">Chat</span>
+    {unread > 0 && <span className="grid min-w-5 place-items-center rounded-full bg-primary px-1 text-[10px] font-bold leading-5 text-primary-foreground" aria-hidden="true">{unread > 99 ? "99+" : unread}</span>}
+  </Link>;
+}
+
 export function Layout({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const [loc] = useLocation();
   const { theme, toggle } = useTheme();
   const qc = useQueryClient();
+  const chat = useChatOverview();
   const [open, setOpen] = useState(false);
   const [leaving, setLeaving] = useState(false);
   const items = NAV.filter((n) => !n.admin || me.role === "admin");
@@ -42,7 +53,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           <Link to="/calendario" className="flex shrink-0 items-center">
             <RZLogo className="h-9 sm:h-10" />
           </Link>
-          <nav className="ml-4 hidden items-stretch gap-1 self-stretch xl:flex">
+          <nav className="hidden items-stretch gap-0.5 self-stretch xl:flex">
             {items.map((n) => {
               const active = loc.startsWith(n.to);
               return (
@@ -50,7 +61,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
                   key={n.to}
                   to={n.to}
                   className={cn(
-                    "relative flex items-center gap-2 whitespace-nowrap px-3 text-sm font-semibold transition-colors",
+                    "relative flex items-center gap-1.5 whitespace-nowrap px-2.5 text-sm font-semibold transition-colors",
                     active ? "text-primary" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
@@ -62,8 +73,9 @@ export function Layout({ children }: { children: React.ReactNode }) {
             })}
           </nav>
           <div className="ml-auto flex items-center gap-1.5">
-            <div className="mr-2 hidden text-right leading-tight sm:block">
-              <div className="text-sm font-semibold">{me.name}</div>
+            <ChatNav active={loc === "/chat"} unread={chat.data?.totalUnread ?? 0} close={() => setOpen(false)} />
+            <div className="mx-1 hidden max-w-28 text-right leading-tight sm:block">
+              <div className="truncate text-sm font-semibold" title={me.name}>{me.name}</div>
               <div className="text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
                 {ROLE_LABEL[me.role]}
               </div>

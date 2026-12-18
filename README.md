@@ -64,3 +64,9 @@ A aplicação abre numa janela própria e usa a mesma conta e base de dados do s
 Em **Utilizadores → Editar**, um administrador pode alterar o perfil de outra conta ou marcar **Inativar conta**. Inativar bloqueia novos logins e invalida sessões existentes sem apagar clientes, eventos ou reports. Para reativar, desmarque a opção; será necessário iniciar sessão novamente.
 
 Antes de publicar numa base de dados existente, aplique uma vez `migrations/003-user-access.sql`. A migração mantém todas as contas existentes ativas.
+
+## Chat interno
+
+Todos os utilizadores ativos podem escrever no **Canal Geral** e trocar mensagens privadas com outro utilizador ativo. As mensagens privadas só são visíveis aos dois participantes; a navegação e a lista de conversas mostram os totais por ler. A atualização é automática, sem avisos externos.
+
+Antes de publicar, aplique `migrations/005-chat.sql` à base de dados existente. Inativar uma conta não apaga as conversas, mas impede novos envios para essa conta. Eliminar a conta remove o seu histórico privado; as mensagens no Geral mantêm-se.

@@ -1,4 +1,4 @@
-import { sqliteTable, text, integer, index, uniqueIndex } from "drizzle-orm/sqlite-core";
+import { sqliteTable, text, integer, index, primaryKey, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 import { ROLES } from "../shared/constants";
 
@@ -93,3 +93,19 @@ export const clientPdfs = sqliteTable("client_pdfs", {
   size: integer("size").notNull(),
   objectKey: text("object_key"),
 }, (t) => [uniqueIndex("client_pdfs_slot").on(t.clientId, t.slot)]);
+
+export const chatMessages = sqliteTable("chat_messages", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  room: text("room").notNull(),
+  senderId: integer("sender_id").notNull(),
+  senderName: text("sender_name").notNull(),
+  recipientId: integer("recipient_id"),
+  body: text("body").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull().$defaultFn(() => new Date()),
+}, (t) => [index("chat_messages_room_idx").on(t.room, t.id), index("chat_messages_recipient_idx").on(t.recipientId, t.id), index("chat_messages_sender_idx").on(t.senderId)]);
+
+export const chatReads = sqliteTable("chat_reads", {
+  userId: integer("user_id").notNull(),
+  room: text("room").notNull(),
+  lastReadId: integer("last_read_id").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.room] })]);

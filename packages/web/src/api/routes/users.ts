@@ -1,6 +1,6 @@
 import { ORPCError } from "@orpc/server";
 import bcrypt from "bcryptjs";
-import { and, asc, count, eq, exists, isNotNull, sql } from "drizzle-orm";
+import { and, asc, count, eq, exists, isNotNull, like, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import { z } from "zod";
 import { db } from "../database";
@@ -117,9 +117,17 @@ export const users = {
     .handler(async ({ input, context }) => {
       if (input.id === context.user.id)
         throw new ORPCError("BAD_REQUEST", { message: "Não pode apagar a sua própria conta." });
-      await db.update(T.clients).set({ ownerId: null }).where(eq(T.clients.ownerId, input.id));
-      await db.delete(T.events).where(eq(T.events.ownerId, input.id));
-      await db.delete(T.users).where(eq(T.users.id, input.id));
+      await db.transaction(async (tx) => {
+        const { id } = input;
+        await tx.update(T.clients).set({ ownerId: null }).where(eq(T.clients.ownerId, id));
+        await tx.delete(T.events).where(eq(T.events.ownerId, id));
+        // Private conversations do not survive account deletion. General posts retain the displayed author name.
+        await tx.delete(T.chatMessages).where(and(isNotNull(T.chatMessages.recipientId),
+          or(eq(T.chatMessages.senderId, id), eq(T.chatMessages.recipientId, id))));
+        await tx.delete(T.chatReads).where(or(eq(T.chatReads.userId, id),
+          like(T.chatReads.room, `dm:${id}:%`), like(T.chatReads.room, `dm:%:${id}`)));
+        await tx.delete(T.users).where(eq(T.users.id, id));
+      });
       return { ok: true };
     }),
 

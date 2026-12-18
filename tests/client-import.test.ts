@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-test("Excel imports preserve duplicate choices and quotas in separate named batches", async () => {
+test("CRM integration: named imports and internal chat", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rz-quantity-"));
   const path = join(dir, "test.sqlite");
   const sqlite = new Database(path);
@@ -15,16 +15,18 @@ test("Excel imports preserve duplicate choices and quotas in separate named batc
   try {
     sqlite.exec(`
       CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, username TEXT, role TEXT, active INTEGER, session_version INTEGER);
-      INSERT INTO users VALUES (1, 'Admin A', 'admin-a', 'admin', 1, 0), (2, 'Admin B', 'admin-b', 'admin', 1, 0), (3, 'Comercial', 'sales', 'comercial', 1, 0);
+      INSERT INTO users VALUES (1, 'Admin A', 'admin-a', 'admin', 1, 0), (2, 'Admin B', 'admin-b', 'admin', 1, 0), (3, 'Comercial', 'sales', 'comercial', 1, 0),
+        (4, 'Call Center', 'call', 'call_center', 1, 0), (5, 'Inativo', 'disabled', 'comercial', 0, 0);
       CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT, nif TEXT DEFAULT '', phone TEXT DEFAULT '',
         email TEXT DEFAULT '', address TEXT DEFAULT '', cpe TEXT DEFAULT '', cui TEXT DEFAULT '', potencia TEXT DEFAULT '',
         escalao TEXT DEFAULT '', services TEXT DEFAULT '', consumption TEXT DEFAULT '', status TEXT DEFAULT 'em_espera',
         owner_id INTEGER, created_by_id INTEGER, notes TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER);
       CREATE TABLE reports (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL);
-      CREATE TABLE events (id INTEGER PRIMARY KEY, client_id INTEGER);
+      CREATE TABLE events (id INTEGER PRIMARY KEY, client_id INTEGER, owner_id INTEGER);
     `);
     sqlite.exec(await Bun.file(new URL("../migrations/001-client-pdfs.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/004-client-import-batches.sql", import.meta.url)).text());
+    sqlite.exec(await Bun.file(new URL("../migrations/005-chat.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
@@ -135,6 +137,52 @@ test("Excel imports preserve duplicate choices and quotas in separate named batc
     const remaining = (await (await request("clientImport/listBatches", undefined)).json()).json;
     expect(remaining.map((b: { id: string }) => b.id).sort()).toEqual(batches.map((b: { id: string }) => b.id)
       .filter((id: string) => id !== first.batch.id && id !== last.batch.id).sort());
+
+    const call = await signSession(4, 0);
+    const inactive = await signSession(5, 0);
+    const chat = (action: string, input?: unknown, token = admin) => request(`chat/${action}`, input, token);
+    const resultOf = async (response: Promise<Response>) => {
+      const r = await response;
+      expect(r.status).toBe(200);
+      return (await r.json()).json;
+    };
+    for (const [action, data] of Object.entries({ overview: undefined, messages: { peerId: null }, send: { peerId: null, body: "Teste" }, markRead: { peerId: null, through: 1 } })) {
+      expect((await chat(action, data, "")).status).toBe(401);
+      expect((await chat(action, data, inactive)).status).toBe(401);
+    }
+    expect((await chat("send", { peerId: 5, body: "Teste" }, sales)).status).toBe(404);
+    expect((await chat("send", { peerId: 3, body: "Teste" }, sales)).status).toBe(400);
+    expect((await chat("send", { peerId: null, body: "   " }, sales)).status).toBe(400);
+    expect((await chat("send", { peerId: null, body: "x".repeat(2001) }, sales)).status).toBe(400);
+    const general = await resultOf(chat("send", { peerId: null, body: "  Olá equipa  " }, sales));
+    const dm1 = await resultOf(chat("send", { peerId: 4, body: "Mensagem privada" }, sales));
+    const dm2 = await resultOf(chat("send", { peerId: 4, body: "Segunda mensagem" }, sales));
+    const reply = await resultOf(chat("send", { peerId: 3, body: "Resposta" }, call));
+    expect((await resultOf(chat("messages", { peerId: null }))).items).toEqual([expect.objectContaining({ id: general.id, body: "Olá equipa" })]);
+    expect((await resultOf(chat("messages", { peerId: 3 }))).items).toEqual([]); // admins cannot read other people's messages
+    expect((await resultOf(chat("messages", { peerId: 3 }, call))).items.map((m: { id: number }) => m.id)).toEqual([dm1.id, dm2.id, reply.id]);
+    expect((await resultOf(chat("overview"))).totalUnread).toBe(1);
+    expect((await resultOf(chat("overview", undefined, sales))).totalUnread).toBe(1);
+    expect(await resultOf(chat("overview", undefined, call))).toMatchObject({ totalUnread: 3, generalUnread: 1, people: expect.arrayContaining([expect.objectContaining({ id: 3, unread: 2 })]) });
+    expect((await chat("markRead", { peerId: 3, through: dm2.id })).status).toBe(404);
+    expect((await chat("markRead", { peerId: null, through: dm2.id }, call)).status).toBe(404);
+    await resultOf(chat("markRead", { peerId: 3, through: dm1.id }, call));
+    expect((await resultOf(chat("overview", undefined, call))).totalUnread).toBe(2);
+    await resultOf(chat("markRead", { peerId: 3, through: dm2.id }, call));
+    await resultOf(chat("markRead", { peerId: 3, through: dm1.id }, call));
+    expect((await resultOf(chat("overview", undefined, call))).totalUnread).toBe(1);
+    await resultOf(chat("markRead", { peerId: null, through: general.id }, call));
+    expect((await resultOf(chat("overview", undefined, call))).totalUnread).toBe(0);
+    const seedChat = sqlite.query("INSERT INTO chat_messages (room, sender_id, sender_name, body, created_at) VALUES ('general', 1, 'Admin A', ?, 1000)");
+    for (let i = 0; i < 55; i++) seedChat.run(`Histórico ${i}`);
+    const latest = await resultOf(chat("messages", { peerId: null }, call));
+    const older = await resultOf(chat("messages", { peerId: null, before: latest.nextBefore }, call));
+    expect(latest.items).toHaveLength(50);
+    expect(older.items).toHaveLength(6);
+    expect(older.nextBefore).toBeNull();
+    await resultOf(request("users/delete", { id: 4 }));
+    expect((await chat("overview", undefined, call)).status).toBe(401);
+    expect((await resultOf(chat("messages", { peerId: 4 }, sales))).items).toEqual([]);
   } finally {
     for (const [key, value] of Object.entries(prior)) {
       if (value === undefined) delete process.env[key];
