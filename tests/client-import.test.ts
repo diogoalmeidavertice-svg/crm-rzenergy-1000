@@ -1,0 +1,94 @@
+import { test, expect } from "bun:test";
+import { Database } from "bun:sqlite";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+
+test("quantity import writes 50/82 only when the checked Excel lines can fulfil the quotas", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "rz-quantity-"));
+  const path = join(dir, "test.sqlite");
+  const sqlite = new Database(path);
+  const env = { DATABASE_URL: pathToFileURL(path).href, DATABASE_AUTH_TOKEN: "", JWT_SECRET: "only-for-the-isolated-import-test" };
+  const prior = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
+  Object.assign(process.env, env);
+  try {
+    sqlite.exec(`
+      CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT, username TEXT, role TEXT, active INTEGER, session_version INTEGER);
+      INSERT INTO users VALUES (1, 'Admin A', 'admin-a', 'admin', 1, 0), (2, 'Admin B', 'admin-b', 'admin', 1, 0), (3, 'Comercial', 'sales', 'comercial', 1, 0);
+      CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT, nif TEXT DEFAULT '', phone TEXT DEFAULT '',
+        email TEXT DEFAULT '', address TEXT DEFAULT '', cpe TEXT DEFAULT '', cui TEXT DEFAULT '', potencia TEXT DEFAULT '',
+        escalao TEXT DEFAULT '', services TEXT DEFAULT '', consumption TEXT DEFAULT '', status TEXT DEFAULT 'em_espera',
+        owner_id INTEGER, created_by_id INTEGER, notes TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER);
+    `);
+    const { default: app } = await import("../packages/web/src/api");
+    const { signSession } = await import("../packages/web/src/api/lib/session");
+    const admin = await signSession(1, 0);
+    const sales = await signSession(3, 0);
+    const rpc = (method: "check" | "import", input: unknown, token = admin) => app.request(`/api/rpc/clientImport/${method}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ json: input }),
+    });
+    const rowsFor = (prefix: string) => Array.from({ length: 132 }, (_, i) => ({
+      line: i + 2, name: `${prefix}-${i}`, cpe: `${prefix}-${i}`, cui: "", nif: "",
+      phone: "", email: "", address: "", potencia: "", escalao: "", notes: "",
+    }));
+    const allocation = { mode: "quantity", quotas: [{ ownerId: 1, count: 50 }, { ownerId: 2, count: 82 }] };
+    const rows = rowsFor("fresh");
+    const getOwners = (prefix: string) => sqlite.query<{ owner_id: number }, [string]>("SELECT owner_id FROM clients WHERE cpe LIKE ? ORDER BY id")
+      .all(`${prefix}-%`).map((r) => r.owner_id);
+
+    expect((await rpc("check", { rows }, "")).status).toBe(401);
+    expect((await rpc("check", { rows }, sales)).status).toBe(403);
+    expect((await rpc("import", { rows, ownerId: 1 })).status).toBe(400);
+    expect((await rpc("import", { rows, allocation })).status).toBe(400);
+    expect((await (await rpc("check", { rows })).json()).json).toEqual({ newCount: 132, duplicates: [] });
+    expect(getOwners("fresh")).toEqual([]);
+    const success = await rpc("import", { rows, allocation, checkedDuplicates: [] });
+    expect(success.status).toBe(200);
+    expect((await success.json()).json.assigned.map((u: { count: number }) => u.count)).toEqual([50, 82]);
+    expect(getOwners("fresh")).toEqual([...Array(50).fill(1), ...Array(82).fill(2)]);
+
+    const mixed = rowsFor("mixed");
+    const seed = sqlite.query("INSERT INTO clients (name, cpe, owner_id) VALUES (?, ?, 1)");
+    for (const row of mixed.slice(0, 90)) seed.run(row.name, row.cpe);
+    const checked = (await (await rpc("check", { rows: mixed })).json()).json;
+    expect(checked).toEqual({ newCount: 42, duplicates: mixed.slice(0, 90).map((r) => r.line) });
+    expect((await rpc("import", { rows: mixed, allocation, checkedDuplicates: checked.duplicates })).status).toBe(400);
+    const smaller = { mode: "quantity", quotas: [{ ownerId: 1, count: 20 }, { ownerId: 2, count: 21 }] };
+    seed.run(mixed[90].name, mixed[90].cpe); // another import after the check
+    expect((await rpc("import", { rows: mixed, allocation: smaller, checkedDuplicates: checked.duplicates })).status).toBe(409);
+    expect(getOwners("mixed")).toEqual(Array(91).fill(1));
+    const rechecked = (await (await rpc("check", { rows: mixed })).json()).json;
+    expect((await rpc("import", { rows: mixed, allocation: smaller, checkedDuplicates: rechecked.duplicates })).status).toBe(200);
+    expect(getOwners("mixed")).toEqual([...Array(111).fill(1), ...Array(21).fill(2)]);
+
+    const optional = rowsFor("optional").slice(0, 4);
+    seed.run(optional[0].name, optional[0].cpe);
+    optional[3].cpe = optional[2].cpe;
+    const options = (await (await rpc("check", { rows: optional })).json()).json;
+    expect(options).toEqual({ newCount: 2, duplicates: [2, 5] });
+    const input = { rows: optional, allocation: { mode: "all", ownerId: 2 }, checkedDuplicates: options.duplicates };
+    expect((await rpc("import", { ...input, includeDuplicates: [3] })).status).toBe(400);
+    const chosen = await rpc("import", { ...input, includeDuplicates: [2] });
+    expect(chosen.status).toBe(200);
+    expect((await chosen.json()).json).toMatchObject({ imported: 3, duplicates: [5], importedDuplicates: 1 });
+    expect(getOwners("optional")).toEqual([1, 2, 2, 2]);
+
+    const full = rowsFor("include-all");
+    for (const row of full.slice(0, 90)) seed.run(row.name, row.cpe);
+    const fullCheck = (await (await rpc("check", { rows: full })).json()).json;
+    const fullResponse = await rpc("import", { rows: full, allocation, checkedDuplicates: fullCheck.duplicates, includeDuplicates: fullCheck.duplicates });
+    expect(fullResponse.status).toBe(200);
+    expect((await fullResponse.json()).json).toMatchObject({ imported: 132, duplicates: [], importedDuplicates: 90, assigned: [{ count: 50 }, { count: 82 }] });
+    expect(getOwners("include-all")).toEqual([...Array(140).fill(1), ...Array(82).fill(2)]);
+  } finally {
+    for (const [key, value] of Object.entries(prior)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    sqlite.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});

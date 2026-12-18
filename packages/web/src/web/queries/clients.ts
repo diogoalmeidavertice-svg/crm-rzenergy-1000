@@ -41,6 +41,9 @@ export function useImportClients() {
     inv(), qc.invalidateQueries({ queryKey: orpc.dashboard.key() }),
   ]) }));
 }
+export function useCheckClientImport() {
+  return useMutation(orpc.clientImport.check.mutationOptions());
+}
 export function useCreateClient() {
   const inv = useInv();
   return useMutation(orpc.clients.create.mutationOptions({ onSuccess: inv }));

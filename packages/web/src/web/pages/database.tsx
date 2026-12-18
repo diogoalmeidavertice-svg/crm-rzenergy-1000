@@ -4,7 +4,7 @@ import { Link } from "wouter";
 import { PageHeader } from "../components/layout";
 import { Spinner } from "../components/status";
 import { Button } from "../components/ui/button";
-import { useImportClients } from "../queries/clients";
+import { useCheckClientImport, useImportClients } from "../queries/clients";
 import { useUsers } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { readClientExcel } from "../lib/client-excel";
@@ -13,14 +13,18 @@ import { IMPORT_COLUMNS, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importColumns, type 
 
 const pendingUrl = "/clientes?atribuicao=pendente";
 type Quota = { key: number; owner: string; count: string };
+type DuplicateCheck = { newCount: number; duplicates: number[] };
 
 export default function DatabasePage() {
   const users = useUsers();
   const importer = useImportClients();
+  const checker = useCheckClientImport();
   const [owner, setOwner] = useState("");
   const [mode, setMode] = useState<ImportAllocation["mode"]>("all");
   const [quotas, setQuotas] = useState<Quota[]>([]);
   const [appliedQuotas, setAppliedQuotas] = useState<Quota[] | null>(null);
+  const [duplicateCheck, setDuplicateCheck] = useState<DuplicateCheck | null>(null);
+  const [included, setIncluded] = useState(new Set<number>());
   const [selected, setSelected] = useState(new Set<number>());
   const [manual, setManual] = useState(new Map<number, number>());
   const [groupOwner, setGroupOwner] = useState("");
@@ -28,25 +32,36 @@ export default function DatabasePage() {
   const [reading, setReading] = useState(false);
   const [error, setError] = useState("");
   const [preview, setPreview] = useState<Awaited<ReturnType<typeof readClientExcel>> | null>(null);
-  const busy = reading || importer.isPending;
+  const busy = reading || checker.isPending || importer.isPending;
   const result = importer.data;
   const rows = preview?.rows ?? [];
+  const duplicateLines = new Set(duplicateCheck?.duplicates);
+  const importCount = duplicateCheck ? duplicateCheck.newCount + included.size : 0;
+  const isEligible = (line: number) => !duplicateLines.has(line) || included.has(line);
   const team = (users.data ?? []).filter((u) => u.active);
   const names = new Map(team.map((u) => [u.id, u.name]));
   const quotaTotal = quotas.reduce((total, q) => total + (Number(q.count) || 0), 0);
   const quotaOverflow = quotaTotal > rows.length;
   const quotaInvalid = quotas.some((q) => !q.owner || !names.has(Number(q.owner)) || !Number.isInteger(Number(q.count)) || Number(q.count) < 1);
   const invalidOwner = mode === "all" ? !!owner && !names.has(Number(owner)) : mode === "manual" && [...manual.values()].some((id) => !names.has(id));
+  const quotaShortfall = !!duplicateCheck && quotaTotal > importCount;
   const quotasApplied = appliedQuotas === quotas;
-  const canApplyQuotas = !!quotas.length && !quotaInvalid && !quotaOverflow;
-  const canImport = !busy && !!rows.length && !preview?.errors.length && !invalidOwner
+  const canApplyQuotas = !!duplicateCheck && !!quotas.length && !quotaInvalid && !quotaShortfall && !preview?.errors.length;
+  const canImport = !busy && importCount > 0 && !preview?.errors.length && !invalidOwner
     && (mode !== "quantity" || (canApplyQuotas && quotasApplied))
     && (mode !== "manual" || !selected.size);
   const teamOptions = (exclude = new Set<string>()) => team.filter((u) => !exclude.has(String(u.id)))
     .map((u) => <option value={u.id} key={u.id}>{u.name} · {ROLE_LABEL[u.role]}</option>);
 
   const resetAllocation = () => {
-    setMode("all"); setOwner(""); setQuotas([]); setAppliedQuotas(null); setManual(new Map()); setSelected(new Set()); setGroupOwner("");
+    setMode("all"); setOwner(""); setQuotas([]); setAppliedQuotas(null); setDuplicateCheck(null); setIncluded(new Set()); setManual(new Map()); setSelected(new Set()); setGroupOwner("");
+  };
+  const chooseDuplicates = (next: Set<number>) => {
+    const remainsEligible = (line: number) => !duplicateLines.has(line) || next.has(line);
+    setIncluded(next);
+    setAppliedQuotas(null);
+    setSelected((current) => new Set([...current].filter(remainsEligible)));
+    setManual((current) => new Map([...current].filter(([line]) => remainsEligible(line))));
   };
   const editQuota = (key: number, change: Partial<Pick<Quota, "owner" | "count">>) => {
     setQuotas((current) => current.map((q) => q.key === key ? { ...q, ...change } : q));
@@ -75,7 +90,12 @@ export default function DatabasePage() {
     setPreview(null);
     resetAllocation();
     try {
-      setPreview(await readClientExcel(file));
+      const parsed = await readClientExcel(file);
+      setPreview(parsed);
+      if (parsed.rows.length && !parsed.errors.length) {
+        setReading(false);
+        await checkDuplicates(parsed.rows);
+      }
     } catch (e) {
       setError(errorMessage(e));
     } finally {
@@ -83,15 +103,29 @@ export default function DatabasePage() {
     }
   };
 
+  const checkDuplicates = async (validRows: typeof rows) => {
+    setError("");
+    setDuplicateCheck(null);
+    setIncluded(new Set());
+    setAppliedQuotas(null);
+    setManual(new Map());
+    setSelected(new Set());
+    try {
+      setDuplicateCheck(await checker.mutateAsync({ rows: validRows }));
+    } catch (e) {
+      setError(errorMessage(e));
+    }
+  };
+
   const save = async () => {
-    if (!preview || !canImport) return;
+    if (!preview || !duplicateCheck || !canImport) return;
     setError("");
     const allocation: ImportAllocation = mode === "quantity"
       ? { mode, quotas: quotas.map((q) => ({ ownerId: Number(q.owner), count: Number(q.count) })) }
       : mode === "manual"
         ? { mode, assignments: [...manual].map(([line, ownerId]) => ({ line, ownerId })) }
         : { mode, ownerId: owner ? Number(owner) : null };
-    const input = { rows: preview.rows, allocation };
+    const input = { rows: preview.rows, allocation, checkedDuplicates: duplicateCheck.duplicates, includeDuplicates: [...included] };
     if (new TextEncoder().encode(JSON.stringify(input)).byteLength > IMPORT_MAX_BYTES) {
       setError("Os dados excedem 2 MB. Divida o Excel por ficheiros menores.");
       return;
@@ -102,6 +136,11 @@ export default function DatabasePage() {
       setFileName("");
       resetAllocation();
     } catch (e) {
+      if ((e as { code?: string }).code === "CONFLICT") {
+        setDuplicateCheck(null);
+        setIncluded(new Set());
+        setAppliedQuotas(null);
+      }
       setError(errorMessage(e));
     }
   };
@@ -139,12 +178,16 @@ export default function DatabasePage() {
           <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:p-5">
             <div>
               <h2 className="font-bold">Pré-visualização</h2>
-              <p className="mt-1 text-sm text-muted-foreground">{rows.length} cliente(s) para importar. Percorra a tabela para ver todas as linhas válidas. Os duplicados serão ignorados sem alterar fichas existentes.</p>
+              <p className="mt-1 text-sm text-muted-foreground">{rows.length} cliente(s) no Excel{duplicateCheck ? ` · ${importCount} a importar` : ""}. Percorra a tabela para ver todas as linhas válidas.</p>
             </div>
             <Button onClick={save} disabled={!canImport}>
               {importer.isPending ? <Spinner /> : <Upload />} {importer.isPending ? "A importar…" : "Confirmar importação"}
             </Button>
           </div>
+          {checker.isPending && <output className="flex items-center gap-2 px-4 pb-4 text-sm sm:px-5"><Spinner /> A verificar duplicados…</output>}
+          {!duplicateCheck && !busy && !!rows.length && !preview.errors.length && <div className="px-4 pb-4 sm:px-5">
+            <Button variant="outline" size="sm" onClick={() => checkDuplicates(rows)}>Verificar duplicados</Button>
+          </div>}
           {!!preview.errors.length && <div role="alert" className="border-y border-red-600/30 bg-red-600/5 px-4 py-3 text-sm text-red-700 dark:text-red-300">
             <p className="font-semibold">Corrija as {preview.errors.length} linha(s) indicadas no Excel e carregue o ficheiro novamente.</p>
             <ul className="mt-1 list-inside list-disc">
@@ -154,6 +197,15 @@ export default function DatabasePage() {
           </div>}
           {!!rows.length && <>
             <div className="space-y-3 border-y border-border bg-muted/20 p-4 sm:px-5">
+              {!!duplicateCheck?.duplicates.length && <section aria-label="Decisão sobre duplicados" className="space-y-2 rounded-lg border border-border bg-background p-3">
+                <h3 className="font-semibold">Duplicados detetados</h3>
+                <p className="text-sm text-muted-foreground">Por defeito são ignorados. Marque na tabela os que quer importar, ou escolha todos. Cada duplicado incluído cria uma nova ficha; nenhuma ficha existente é alterada.</p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button variant="outline" size="sm" disabled={busy || included.size === duplicateLines.size} onClick={() => chooseDuplicates(new Set(duplicateLines))}>Incluir todos os duplicados</Button>
+                  <Button variant="outline" size="sm" disabled={busy || !included.size} onClick={() => chooseDuplicates(new Set())}>Ignorar todos os duplicados</Button>
+                </div>
+                <p className="text-sm text-muted-foreground" aria-live="polite">{duplicateCheck.newCount} clientes novos · {duplicateLines.size} linhas duplicadas · {included.size} duplicados a incluir.</p>
+              </section>}
               <div className="grid max-w-2xl gap-3 sm:grid-cols-2">
                 <div>
                   <label htmlFor="database-mode" className="label">Como atribuir clientes</label>
@@ -175,7 +227,7 @@ export default function DatabasePage() {
               {users.isError && <p className="text-xs text-muted-foreground">Não foi possível atualizar a equipa.</p>}
               {invalidOwner && <p role="alert" className="text-sm text-red-600">Um responsável deixou de estar disponível. Atualize a atribuição antes de importar.</p>}
               {mode === "quantity" && <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">Distribui por ordem do Excel, salta duplicados e deixa o restante sem responsável. Se não houver clientes novos suficientes, algumas quantidades podem ficar por preencher.</p>
+                <p className="text-sm text-muted-foreground">A distribuição segue a ordem do Excel e conta apenas as linhas a importar, incluindo os duplicados que marcar. Se não houver linhas suficientes, ajuste as quantidades.</p>
                 {quotas.map((quota, i) => <div key={quota.key} className="grid max-w-2xl grid-cols-[minmax(0,1fr)_6rem_auto] items-end gap-2 sm:grid-cols-[minmax(0,1fr)_9rem_auto]">
                   <div>
                     <label htmlFor={`quota-owner-${quota.key}`} className="label">Responsável {i + 1}</label>
@@ -197,15 +249,18 @@ export default function DatabasePage() {
                   </Button>
                 </div>
                 <p className="text-sm text-muted-foreground" aria-live="polite">
-                  {quotaTotal} de {rows.length} clientes planeados. {quotasApplied && canApplyQuotas
-                    ? "Distribuição aplicada à pré-visualização. Confirme a importação para guardar."
-                    : "Aplique a distribuição antes de confirmar a importação."}
+                  {quotaTotal} atribuições pedidas. {quotasApplied && canApplyQuotas
+                    ? "Distribuição verificada. Confirme a importação para guardar."
+                    : "Verifique a distribuição antes de confirmar a importação."}
                 </p>
                 {quotasApplied && canApplyQuotas && <ul className="flex flex-wrap gap-2" aria-label="Distribuição planeada">
                   {quotas.map((q) => <li key={q.key} className="rounded-full bg-primary/10 px-3 py-1 text-sm">{names.get(Number(q.owner))}: <b>{Number(q.count)}</b></li>)}
-                  {quotaTotal < rows.length && <li className="rounded-full bg-muted px-3 py-1 text-sm">Sem responsável: <b>{rows.length - quotaTotal}</b></li>}
+                  {quotaTotal < importCount && <li className="rounded-full bg-muted px-3 py-1 text-sm">Sem responsável: <b>{importCount - quotaTotal}</b></li>}
                 </ul>}
                 {quotaOverflow && <p role="alert" className="text-sm text-red-600">As quantidades ultrapassam o total de clientes no Excel.</p>}
+                {quotaShortfall && !quotaOverflow && <p role="alert" className="text-sm text-red-600">
+                  Pediu {quotaTotal} atribuições, mas só há {importCount} linhas a importar. Ajuste as quantidades ou reveja os duplicados a incluir.
+                </p>}
               </div>}
               {mode === "manual" && <div className="space-y-2">
                 <p className="text-sm text-muted-foreground">Marque as linhas na tabela e aplique um responsável. Repita para outros grupos. As restantes ficam sem responsável.</p>
@@ -216,7 +271,7 @@ export default function DatabasePage() {
                   <Button variant="outline" size="sm" disabled={busy || !selected.size || (!!groupOwner && !names.has(Number(groupOwner)))} onClick={applyGroup}>Aplicar às linhas selecionadas</Button>
                   <Button variant="ghost" size="sm" disabled={busy || !selected.size} onClick={() => setSelected(new Set())}>Limpar seleção</Button>
                 </div>
-                <p className="text-xs text-muted-foreground" aria-live="polite">{selected.size} selecionadas · {manual.size} de {rows.length} com responsável{selected.size > 0 ? " · Aplique ou limpe a seleção antes de importar." : ""}</p>
+                <p className="text-xs text-muted-foreground" aria-live="polite">{selected.size} selecionadas · {manual.size} de {importCount} com responsável{selected.size > 0 ? " · Aplique ou limpe a seleção antes de importar." : ""}</p>
               </div>}
             </div>
             {/* oxlint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The scroll area must be reachable by keyboard. */}
@@ -224,18 +279,26 @@ export default function DatabasePage() {
               <table className="w-full min-w-[960px] text-sm">
                 <thead className="sticky top-0 z-10 bg-muted text-left text-xs text-muted-foreground">
                   <tr>
-                    {mode === "manual" && <th className="px-3 py-2"><input aria-label="Selecionar todas as linhas" type="checkbox" checked={selected.size === rows.length} disabled={busy}
-                      onChange={(e) => setSelected(e.target.checked ? new Set(rows.map((r) => r.line)) : new Set())} /></th>}
+                    {mode === "manual" && <th className="px-3 py-2"><input aria-label="Selecionar todas as linhas a importar" type="checkbox" checked={importCount > 0 && selected.size === importCount} disabled={busy || !importCount}
+                      onChange={(e) => setSelected(e.target.checked ? new Set(rows.filter((r) => isEligible(r.line)).map((r) => r.line)) : new Set())} /></th>}
                     <th className="px-3 py-2">Linha</th>
+                    {duplicateLines.size > 0 && <th className="px-3 py-2">Duplicado</th>}
                     {mode === "manual" && <th className="px-3 py-2">Responsável</th>}
                     {importColumns.map((key) => <th key={key} className="whitespace-nowrap px-3 py-2">{IMPORT_COLUMNS[key].label}</th>)}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((row) => <tr key={row.line} className={mode === "manual" && selected.has(row.line) ? "bg-primary/8" : undefined}>
-                    {mode === "manual" && <td className="px-3 py-2"><input aria-label={`Selecionar linha ${row.line}: ${row.name}`} type="checkbox" checked={selected.has(row.line)} disabled={busy}
+                    {mode === "manual" && <td className="px-3 py-2"><input aria-label={`Selecionar linha ${row.line}: ${row.name}`} type="checkbox" checked={selected.has(row.line)} disabled={busy || !duplicateCheck || !isEligible(row.line)}
                       onChange={(e) => toggleLine(row.line, e.target.checked)} /></td>}
                     <td className="px-3 py-2 text-muted-foreground">{row.line}</td>
+                    {duplicateLines.size > 0 && <td className="px-3 py-2">{duplicateLines.has(row.line) ? <label className="flex items-center gap-2 whitespace-nowrap">
+                      <input type="checkbox" aria-label={`Incluir duplicado da linha ${row.line}: ${row.name}`} checked={included.has(row.line)} disabled={busy} onChange={(e) => {
+                        const next = new Set(included);
+                        if (e.target.checked) next.add(row.line); else next.delete(row.line);
+                        chooseDuplicates(next);
+                      }} /> Incluir
+                    </label> : "—"}</td>}
                     {mode === "manual" && <td className="whitespace-nowrap px-3 py-2">{manual.has(row.line) ? names.get(manual.get(row.line)!) ?? "Indisponível" : "—"}</td>}
                     {importColumns.map((key) => <td key={key} className="max-w-60 truncate px-3 py-2" title={row[key]}>{row[key] || "—"}</td>)}
                   </tr>)}
@@ -248,12 +311,13 @@ export default function DatabasePage() {
       {result && <section className="card mt-5 p-4 sm:p-5">
         <h2 className="font-bold">Importação concluída</h2>
         <p className="mt-1 text-sm text-muted-foreground" aria-live="polite">{result.imported} cliente(s) importado(s) · {result.duplicates.length} duplicado(s) ignorado(s)
+          {result.importedDuplicates > 0 && ` · ${result.importedDuplicates} duplicado(s) incluído(s)`}
           {result.imported > 0 && ` · ${result.unassigned} sem responsável`}.</p>
         {!!result.assigned.length && <ul className="mt-2 flex flex-wrap gap-2" aria-label="Clientes atribuídos por responsável">
           {result.assigned.map((u) => <li key={u.ownerId} className="rounded-full bg-primary/10 px-3 py-1 text-sm">{u.name}: <b>{u.count}</b></li>)}
         </ul>}
         {!!result.duplicates.length && <details className="mt-2 text-sm">
-          <summary className="cursor-pointer font-semibold">Ver linhas duplicadas</summary>
+          <summary className="cursor-pointer font-semibold">Ver linhas duplicadas ignoradas</summary>
           <p className="mt-1 text-muted-foreground">{result.duplicates.join(", ")}</p>
         </details>}
         <Button className="mt-3" asChild variant="outline"><Link to={result.unassigned > 0 ? pendingUrl : "/clientes"}>Ver clientes <ArrowRight /></Link></Button>

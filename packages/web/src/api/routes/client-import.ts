@@ -6,6 +6,7 @@ import { clients, users } from "../database/schema";
 import { adminOnly } from "../middleware/auth";
 import { IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importRow, type ImportRow } from "../shared/client-import";
 
+const importRows = z.array(importRow).min(1).max(IMPORT_MAX_ROWS);
 const normalize = (value: string) => value.trim().toLowerCase().replace(/\s+/g, " ");
 const identifier = (value: string) => normalize(value).replace(/[\s.()-]+/g, "");
 function keysFor(row: Pick<ImportRow, "name" | "nif" | "email" | "phone" | "address" | "cpe" | "cui">) {
@@ -15,21 +16,54 @@ function keysFor(row: Pick<ImportRow, "name" | "nif" | "email" | "phone" | "addr
   return [JSON.stringify([normalize(row.name), identifier(row.nif), normalize(row.email), identifier(row.phone), normalize(row.address)])];
 }
 
-export const clientImport = {
-  import: adminOnly.input(z.object({
-    rows: z.array(importRow).min(1).max(IMPORT_MAX_ROWS),
-    ownerId: z.number().int().positive().nullable().optional(),
-    allocation: importAllocation.optional(),
-  })).handler(async ({ input, context }) => {
-    if (new TextEncoder().encode(JSON.stringify(input)).byteLength > IMPORT_MAX_BYTES)
-      throw new ORPCError("BAD_REQUEST", { message: "Os dados excedem 2 MB. Divida o Excel por ficheiros menores." });
+function validateRows(input: { rows: ImportRow[] }) {
+  if (new TextEncoder().encode(JSON.stringify(input)).byteLength > IMPORT_MAX_BYTES)
+    throw new ORPCError("BAD_REQUEST", { message: "Os dados excedem 2 MB. Divida o Excel por ficheiros menores." });
+  const lines = new Set(input.rows.map(({ line }) => line));
+  if (lines.size !== input.rows.length)
+    throw new ORPCError("BAD_REQUEST", { message: "O ficheiro contém números de linha repetidos." });
+  return lines;
+}
 
-    const allocation = input.allocation ?? { mode: "all", ownerId: input.ownerId ?? null };
-    const lines = new Set(input.rows.map(({ line }) => line));
-    if (lines.size !== input.rows.length)
-      throw new ORPCError("BAD_REQUEST", { message: "O ficheiro contém números de linha repetidos." });
+async function findDuplicates(store: Pick<typeof db, "select">, rows: ImportRow[]) {
+  const existing = await store.select({
+    name: clients.name, nif: clients.nif, phone: clients.phone, email: clients.email,
+    address: clients.address, cpe: clients.cpe, cui: clients.cui,
+  }).from(clients);
+  const seen = new Set(existing.flatMap(keysFor));
+  const duplicates: number[] = [];
+  for (const row of [...rows].sort((a, b) => a.line - b.line)) {
+    const keys = keysFor(row);
+    if (keys.some((key) => seen.has(key))) duplicates.push(row.line);
+    // Detect repeated codes within the file independently of the inclusion choices.
+    keys.forEach((key) => seen.add(key));
+  }
+  return duplicates;
+}
+
+export const clientImport = {
+  check: adminOnly.input(z.object({ rows: importRows })).handler(async ({ input }) => {
+    validateRows(input);
+    const duplicates = await findDuplicates(db, input.rows);
+    return { newCount: input.rows.length - duplicates.length, duplicates };
+  }),
+  import: adminOnly.input(z.object({
+    rows: importRows,
+    allocation: importAllocation.optional(),
+    checkedDuplicates: z.array(importRow.shape.line).max(IMPORT_MAX_ROWS).optional(),
+    includeDuplicates: z.array(importRow.shape.line).max(IMPORT_MAX_ROWS).default([]),
+  })).handler(async ({ input, context }) => {
+    const lines = validateRows(input);
+    const { allocation, checkedDuplicates } = input;
+    if (!allocation || !checkedDuplicates)
+      throw new ORPCError("BAD_REQUEST", { message: "Atualize a página e verifique os duplicados antes de importar." });
+    const included = new Set(input.includeDuplicates);
+    const reviewed = new Set(checkedDuplicates);
+    if (included.size !== input.includeDuplicates.length || [...included].some((line) => !reviewed.has(line)))
+      throw new ORPCError("BAD_REQUEST", { message: "Só pode incluir linhas duplicadas identificadas na pré-visualização." });
     const manual = new Map<number, number>();
     const ownerIds = new Set<number>();
+    let requested = 0;
     if (allocation.mode === "all" && allocation.ownerId !== null) ownerIds.add(allocation.ownerId);
     if (allocation.mode === "manual") {
       for (const { line, ownerId } of allocation.assignments) {
@@ -40,7 +74,8 @@ export const clientImport = {
       }
     }
     if (allocation.mode === "quantity") {
-      let requested = 0;
+      if (!allocation.quotas.length)
+        throw new ORPCError("BAD_REQUEST", { message: "Indique pelo menos um responsável e a respetiva quantidade." });
       for (const quota of allocation.quotas) {
         if (ownerIds.has(quota.ownerId))
           throw new ORPCError("BAD_REQUEST", { message: "Indique apenas uma quantidade por responsável." });
@@ -62,25 +97,23 @@ export const clientImport = {
       }
       if (ownerNames.size !== ids.length)
         throw new ORPCError("BAD_REQUEST", { message: "Um dos responsáveis selecionados já não está disponível." });
-      const existing = await tx.select({
-        name: clients.name, nif: clients.nif, phone: clients.phone, email: clients.email,
-        address: clients.address, cpe: clients.cpe, cui: clients.cui,
-      }).from(clients);
-      const seen = new Set(existing.flatMap(keysFor));
+      const duplicates = await findDuplicates(tx, input.rows);
+      if (checkedDuplicates.length !== duplicates.length || duplicates.some((line, i) => checkedDuplicates[i] !== line))
+        throw new ORPCError("CONFLICT", { message: "As linhas duplicadas mudaram. Verifique os duplicados novamente antes de importar." });
+      const skipped = duplicates.filter((line) => !included.has(line));
+      const skippedLines = new Set(skipped);
+      const eligible = input.rows.filter((row) => !skippedLines.has(row.line)).sort((a, b) => a.line - b.line);
+      if (requested > eligible.length)
+        throw new ORPCError("BAD_REQUEST", { message: `Só há ${eligible.length} linhas a importar para ${requested} atribuições. Ajuste as quantidades.` });
+      if (!eligible.length)
+        throw new ORPCError("BAD_REQUEST", { message: "Não há linhas para importar. Se quiser, marque os duplicados que pretende incluir." });
       const values: (typeof clients.$inferInsert)[] = [];
-      const duplicates: number[] = [];
       const quotas = allocation.mode === "quantity" ? allocation.quotas : [];
       let quotaIndex = 0;
       let remaining = quotas[0]?.count ?? 0;
       let unassigned = 0;
       const assigned = new Map<number, number>();
-      for (const { line, ...row } of [...input.rows].sort((a, b) => a.line - b.line)) {
-        const keys = keysFor(row);
-        if (keys.some((key) => seen.has(key))) {
-          duplicates.push(line);
-          continue;
-        }
-        keys.forEach((key) => seen.add(key));
+      for (const { line, ...row } of eligible) {
         const services = [row.cpe && "eletricidade", row.cui && "gas"].filter(Boolean).join(",");
         let ownerId = allocation.mode === "all" ? allocation.ownerId : manual.get(line) ?? null;
         if (quotaIndex < quotas.length) {
@@ -95,7 +128,7 @@ export const clientImport = {
         await tx.insert(clients).values(values.slice(i, i + 40));
       }
       return {
-        imported: values.length, duplicates, unassigned,
+        imported: values.length, duplicates: skipped, importedDuplicates: included.size, unassigned,
         ownerId: allocation.mode === "all" ? allocation.ownerId : null,
         assigned: ids.map((ownerId) => ({ ownerId, name: ownerNames.get(ownerId)!, count: assigned.get(ownerId) ?? 0 })),
       };
