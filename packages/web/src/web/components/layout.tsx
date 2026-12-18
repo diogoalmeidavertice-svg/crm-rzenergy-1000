@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "wouter";
 import { useQueryClient } from "@tanstack/react-query";
-import { CalendarDays, Database, FileText, LayoutDashboard, LogOut, Menu, MessageCircle, Moon, Sun, Users, UserCog, X } from "lucide-react";
+import { CalendarDays, Database, FileText, LayoutDashboard, LogOut, Menu, MessageCircle, Moon, ScrollText, Sun, Users, UserCog, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { RZLogo, IberdrolaSeal } from "./brand";
 import { useMe } from "./me";
@@ -16,6 +16,7 @@ const NAV = [
   { to: "/calendario", label: "Calendário", icon: CalendarDays },
   { to: "/clientes", label: "Clientes", icon: Users },
   { to: "/report", label: "Report", icon: FileText },
+  { to: "/script", label: "SCRIPT", icon: ScrollText },
   { to: "/base-de-dados", label: "Base de Dados", icon: Database, admin: true },
   { to: "/utilizadores", label: "Utilizadores", icon: UserCog, admin: true },
 ];
