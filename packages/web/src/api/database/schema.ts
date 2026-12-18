@@ -1,6 +1,7 @@
 import { sqliteTable, text, integer, index, primaryKey, uniqueIndex } from "drizzle-orm/sqlite-core";
 
 import { ROLES } from "../shared/constants";
+import { SCRIPT_KINDS } from "../shared/script-templates";
 
 export const users = sqliteTable("users", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -109,3 +110,11 @@ export const chatReads = sqliteTable("chat_reads", {
   room: text("room").notNull(),
   lastReadId: integer("last_read_id").notNull(),
 }, (t) => [primaryKey({ columns: [t.userId, t.room] })]);
+
+export const scriptTemplates = sqliteTable("script_templates", {
+  id: text("id").primaryKey().notNull(),
+  kind: text("kind", { enum: SCRIPT_KINDS }).notNull(),
+  heading: text("heading").notNull(),
+  body: text("body").notNull(),
+  updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => [index("script_templates_kind_updated_idx").on(t.kind, t.updatedAt, t.id)]);

@@ -11,6 +11,7 @@ import { proposals } from "./routes/proposals";
 import { clientAttachments } from "./routes/client-attachments";
 import { dashboard } from "./routes/dashboard";
 import { chat } from "./routes/chat";
+import { scriptTemplates } from "./routes/script-templates";
 import { registerAuthRoutes } from "./lib/auth-http";
 
 export const router = {
@@ -25,6 +26,7 @@ export const router = {
   clientAttachments,
   dashboard,
   chat,
+  scriptTemplates,
 };
 
 export type AppRouter = typeof router;
