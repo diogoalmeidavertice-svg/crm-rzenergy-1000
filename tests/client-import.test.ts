@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-test("CRM integration: named imports, shared templates and internal chat", async () => {
+test("CRM integration: named imports, shared templates, internal chat and energy campaigns", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rz-quantity-"));
   const path = join(dir, "test.sqlite");
   const sqlite = new Database(path);
@@ -30,6 +30,7 @@ test("CRM integration: named imports, shared templates and internal chat", async
     sqlite.exec(await Bun.file(new URL("../migrations/006-script-templates.sql", import.meta.url)).text());
     sqlite.exec(`INSERT INTO script_templates VALUES ('7ce0aa8e-4f00-4c48-a6a8-2ff98261a903', 'email', 'Assunto anterior', 'Corpo anterior', 0)`);
     sqlite.exec(await Bun.file(new URL("../migrations/007-script-template-email-title.sql", import.meta.url)).text());
+    sqlite.exec(await Bun.file(new URL("../migrations/008-energy-campaigns.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
@@ -222,8 +223,36 @@ test("CRM integration: named imports, shared templates and internal chat", async
     expect(latest.items).toHaveLength(50);
     expect(older.items).toHaveLength(6);
     expect(older.nextBefore).toBeNull();
+
+    const { emptyReview } = await import("../packages/web/src/api/shared/campaigns");
+    const newCampaign = sqlite.query("INSERT INTO energy_campaigns (id, filename, size, object_key, review, created_at) VALUES (?, 'ficha.pdf', 12, 'private/file.pdf', ?, '2026-01-01')");
+    const id = crypto.randomUUID(), tri = crypto.randomUUID();
+    newCampaign.run(id, JSON.stringify(emptyReview));
+    newCampaign.run(tri, JSON.stringify({ ...emptyReview, detectedTri: true }));
+    const energy = (method: string, input?: unknown, token = admin) => request(`campaigns/${method}`, input, token);
+    const fixed = { ...emptyReview, name: "Campanha de teste", ref: "FIXEDTEST", end: "2099-12-31", type: "fixed", prices: { p5: [0.6, 0.55, 0.5], s: [0.2, 0.19, 0.18] } };
+    const review = { id, revision: 0, evidence: "OCR: só para administradores", publish: true, confirmed: true, review: fixed };
+    for (const [method, input] of Object.entries({ list: undefined, catalog: undefined, prepare: { filename: "ficha.pdf", size: 12 }, finish: { id }, save: review, archive: { id }, download: { id } })) {
+      expect((await energy(method, input, "")).status).toBe(401);
+      if (["prepare", "finish", "save", "archive"].includes(method)) for (const token of [sales, call]) expect((await energy(method, input, token)).status).toBe(403);
+    }
+    expect((await energy("download", { id }, sales)).status).toBe(404);
+    expect((await resultOf(energy("list", undefined, sales))).items).toEqual([]);
+    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([]);
+    expect((await energy("save", { ...review, confirmed: false })).status).toBe(400);
+    expect((await energy("save", { ...review, id: tri })).status).toBe(400);
+    await resultOf(energy("save", { ...review, id: tri, review: { ...fixed, type: "consult", ref: "TRIHOIND264" } }));
+    await resultOf(energy("save", review));
+    expect((await energy("save", review)).status).toBe(409);
+    expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id, state: "published", evidence: "" })]));
+    expect((await resultOf(energy("catalog", undefined, call))).lr).toEqual([fixed]);
+    await resultOf(energy("archive", { id }));
+    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([]);
+    expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id, state: "archived", ready: true })]));
+
     await resultOf(request("users/delete", { id: 4 }));
     expect((await chat("overview", undefined, call)).status).toBe(401);
+    expect((await energy("catalog", undefined, call)).status).toBe(401);
     expect((await resultOf(chat("messages", { peerId: 4 }, sales))).items).toEqual([]);
   } finally {
     for (const [key, value] of Object.entries(prior)) {

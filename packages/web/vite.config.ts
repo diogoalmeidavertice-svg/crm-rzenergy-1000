@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => {
         "@": path.resolve(__dirname, "./src/web"),
       },
     },
+    optimizeDeps: { include: ["pdfjs-dist", "tesseract.js"] },
+    build: { rollupOptions: { output: { assetFileNames: (asset) => asset.names.includes("por.traineddata.gz") ? "assets/ocr/por.traineddata.gz" : "assets/[name]-[hash][extname]" } } },
     server: {
       port: ports.website,
       strictPort: true,

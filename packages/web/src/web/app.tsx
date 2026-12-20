@@ -14,6 +14,8 @@ import UsersPage from "./pages/users";
 import DashboardPage from "./pages/dashboard";
 import ChatPage from "./pages/chat";
 import ScriptPage from "./pages/script";
+import SimulatorsPage from "./pages/simulators";
+import CampaignsPage from "./pages/campaigns";
 
 function Gate() {
   const session = useSession();
@@ -41,6 +43,8 @@ function Gate() {
           <Route path="/clientes" component={ClientsPage} />
           <Route path="/report" component={ReportPage} />
           <Route path="/script" component={ScriptPage} />
+          <Route path="/simuladores" component={SimulatorsPage} />
+          <Route path="/campanhas" component={CampaignsPage} />
           <Route path="/chat" component={ChatPage} />
           <Route path="/base-de-dados">{me.role === "admin" ? <DatabasePage /> : <Redirect to="/calendario" />}</Route>
           <Route path="/utilizadores">{me.role === "admin" ? <UsersPage /> : <Redirect to="/calendario" />}</Route>

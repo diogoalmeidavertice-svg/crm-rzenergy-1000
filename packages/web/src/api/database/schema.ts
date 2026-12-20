@@ -119,3 +119,17 @@ export const scriptTemplates = sqliteTable("script_templates", {
   body: text("body").notNull(),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
 }, (t) => [index("script_templates_kind_updated_idx").on(t.kind, t.updatedAt, t.id)]);
+
+export const energyCampaigns = sqliteTable("energy_campaigns", {
+  id: text("id").primaryKey(),
+  filename: text("filename").notNull(),
+  size: integer("size").notNull(),
+  objectKey: text("object_key"),
+  state: text("state", { enum: ["draft", "published", "archived"] }).notNull().default("draft"),
+  ref: text("ref").notNull().default(""),
+  review: text("review", { mode: "json" }).$type<import("../shared/campaigns").Review>().notNull(),
+  evidence: text("evidence").notNull().default(""),
+  revision: integer("revision").notNull().default(0),
+  createdAt: text("created_at").notNull(),
+  publishedAt: text("published_at"),
+});

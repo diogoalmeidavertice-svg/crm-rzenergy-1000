@@ -12,6 +12,7 @@ import { clientAttachments } from "./routes/client-attachments";
 import { dashboard } from "./routes/dashboard";
 import { chat } from "./routes/chat";
 import { scriptTemplates } from "./routes/script-templates";
+import { campaigns } from "./routes/campaigns";
 import { registerAuthRoutes } from "./lib/auth-http";
 
 export const router = {
@@ -27,6 +28,7 @@ export const router = {
   dashboard,
   chat,
   scriptTemplates,
+  campaigns,
 };
 
 export type AppRouter = typeof router;
