@@ -8,7 +8,7 @@ test("catalogue uses Lisbon validity, compatible segments and fully reviewed row
   const rows = [fixture, { ...fixture, end: "2026-11-30" }, { ...fixture, start: "2027-01-01" },
     { ...fixture, type: "consult" as const }, { ...fixture, ref: "TRIHOIND264" }, { ...fixture, detectedTri: true },
     { ...fixture, segment: "gn" as const }, { ...fixture, prices: { ...fixture.prices, v: [0.13] } }];
-  expect(campaignCatalog(rows.map(review => ({ review })), "2026-12-31")).toEqual({ lr: [fixture], ln: [], lc: [], gr: [], gn: [] });
+  expect(campaignCatalog(rows.map(review => ({ review })), "2026-12-31")).toEqual({ lr: [{ ...fixture, campaignB: false }], ln: [], lc: [], gr: [], gn: [] });
   expect(portugalDate(new Date("2026-06-30T23:20:00Z"))).toBe("2026-07-01");
   expect(publicationError({ ...fixture, service: 0 })).toMatch(/mensalidade/);
   expect(publicationError({ ...fixture, service: 3 })).toMatch(/Complete/);
@@ -24,4 +24,19 @@ test("OCR preserves columns and never fills missing or ambiguous digits", () => 
   expect(parseCampaign("Plano Tri-horário Indexado\nOMIE", ocr, "ficha.pdf")).toMatchObject({ type: "consult", detectedTri: true, prices: {} });
   expect(parseCampaign("Referência da Campanha: MCASA264DAZN\nOferta válida até 30/11/2026", ocr, "ficha.pdf")).toMatchObject({ ref: "MCASA264DAZN", end: "2026-11-30" });
   expect(parseCampaign("Validade da Proposta: 31/11/2026", "", "ficha.pdf").end).toBe("");
+});
+
+
+test("Campaign B is explicit, with a fallback only for the known legacy reference", () => {
+  const rows: Review[] = [
+    { ...fixture, ref: "MCASA264B100" },
+    { ...fixture, ref: "MCASA264B100", campaignB: false },
+    { ...fixture, ref: "ANOTHER", campaignB: true },
+    { ...fixture, ref: "BONUS100", bonus: { total: 100, per: 10 } },
+    { ...fixture, campaignB: true, end: "2026-11-30" },
+    { ...fixture, campaignB: true, type: "consult" },
+  ];
+  const catalog = campaignCatalog(rows.map(review => ({ review })), "2026-12-31");
+  expect(catalog.lr.map(({ ref, campaignB }) => [ref, campaignB])).toEqual([["MCASA264B100", true], ["MCASA264B100", false], ["ANOTHER", true], ["BONUS100", false]]);
+  expect(catalog.lr[3]?.bonus).toEqual({ total: 100, per: 10 });
 });

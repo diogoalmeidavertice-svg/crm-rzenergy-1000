@@ -62,7 +62,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px
 <div style="grid-column:1/-1"><label>Morada de instalação</label><input id="mor" type="text" autocomplete="off"></div>
 <div id="wCom" style="grid-column:1/-1;border-top:1px dashed var(--bd);padding-top:8px"><div class="note" style="margin-bottom:6px">Dados do comercial – aparecem no fim do PDF</div><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px"><div><label>Nome do comercial</label><input id="cnome" type="text" autocomplete="off"></div><div><label>Telemóvel do comercial</label><input id="ctel" type="tel" autocomplete="off"></div><div><label>Email do comercial</label><input id="cmail" type="email" autocomplete="off"></div></div></div>
 </div>
-<div class="chk"><label><input type="checkbox" id="fe" checked> Fatura eletrónica</label><label><input type="checkbox" id="ddc" checked> Débito direto</label><label><input type="checkbox" id="svc"> <span id="svcT">Serviço de proteção (2%)</span></label><label><input type="checkbox" id="bon" checked> Contar benefício de campanha</label><label id="wSvc2" style="display:none"><input type="checkbox" id="svc2"> <b>MGI – Manutenção Gás Iberdrola</b> – gás</label><label id="wCi"><input type="checkbox" id="ci"> Tarifário indexado (OMIE) – mostra só os indexados</label><label id="wCb"><input type="checkbox" id="cb"> Campanha B (bónus 100 €)</label><label id="wTs"><input type="checkbox" id="ts"> Tenho tarifa social</label></div>
+<div class="chk"><label><input type="checkbox" id="fe" checked> Fatura eletrónica</label><label><input type="checkbox" id="ddc" checked> Débito direto</label><label><input type="checkbox" id="svc"> <span id="svcT">Serviço de proteção (2%)</span></label><label><input type="checkbox" id="bon" checked> Contar benefício de campanha</label><label id="wSvc2" style="display:none"><input type="checkbox" id="svc2"> <b>MGI – Manutenção Gás Iberdrola</b> – gás</label><label id="wCi"><input type="checkbox" id="ci"> Tarifário indexado (OMIE) – mostra só os indexados</label><label id="wCb"><input type="checkbox" id="cb" autocomplete="off"> Incluir Campanha B</label><label id="wTs"><input type="checkbox" id="ts"> Tenho tarifa social</label></div>
 </div>
 <div id="out"></div>
 <div id="wDet" style="display:none;margin:8px 0"><label>Proposta no PDF: todas as campanhas ou só uma campanha</label><select id="detSel" oninput="DETREF=this.value" onchange="DETREF=this.value"></select></div>
@@ -103,7 +103,8 @@ function calc(c,o){
 }
 function run(){const sv0=$('seg').value,dual=sv0[0]=='d',seg=dual?(sv0=='dr'?'lr':'ln'):sv0,g=seg[0]=='g',L=seg[0]=='l';$('wDual').style.display=dual?'grid':'none';$('wSvc2').style.display=dual?'flex':'none';
 $('wPot').classList.toggle('hide',g);$('wTar').classList.toggle('hide',g);$('wEsc').classList.toggle('hide',!(g||dual));
-$('wOm').classList.toggle('hide',g||!D[seg].some(c=>c.type==='index')||!$('ci').checked);$('wCi').style.display=!g&&D[seg].some(c=>c.type==='index')?'flex':'none';$('wSmart').classList.toggle('hide',g||!D[seg].some(c=>c.type==='smart'));$('wTos').classList.toggle('hide',true);$('lcpe').textContent=g?'CUI (ponto de entrega do gás)':'CPE (ponto de entrega da luz)';const tri=!g&&$('tar').value=='t',bi=!g&&($('tar').value=='b'||tri);$('wBi').style.display=bi&&!tri?'grid':'none';$('wTri').style.display=tri?'grid':'none';$('kwh').readOnly=bi;$('wApot').style.display=g?'none':'block';$('wAe').style.display=(!g&&!bi)?'block':'none';$('wAfv').style.display=(bi&&!tri)?'block':'none';$('wAp').style.display=tri?'block':'none';$('wAc').style.display=tri?'block':'none';$('wAv').style.display=bi?'block':'none';$('wAg').style.display=(g||dual)?'contents':'none';
+const campaigns=D[seg].filter(disponivel);
+$('wOm').classList.toggle('hide',g||!campaigns.some(c=>c.type==='index')||!$('ci').checked);$('wCi').style.display=!g&&campaigns.some(c=>c.type==='index')?'flex':'none';$('wSmart').classList.toggle('hide',g||!campaigns.some(c=>c.type==='smart'));$('wTos').classList.toggle('hide',true);$('lcpe').textContent=g?'CUI (ponto de entrega do gás)':'CPE (ponto de entrega da luz)';const tri=!g&&$('tar').value=='t',bi=!g&&($('tar').value=='b'||tri);$('wBi').style.display=bi&&!tri?'grid':'none';$('wTri').style.display=tri?'grid':'none';$('kwh').readOnly=bi;$('wApot').style.display=g?'none':'block';$('wAe').style.display=(!g&&!bi)?'block':'none';$('wAfv').style.display=(bi&&!tri)?'block':'none';$('wAp').style.display=tri?'block':'none';$('wAc').style.display=tri?'block':'none';$('wAv').style.display=bi?'block':'none';$('wAg').style.display=(g||dual)?'contents':'none';
 $('svcT').textContent=g?'Serviço de gás (se previsto na ficha)':'Serviço de proteção (se previsto na ficha)';
 const hasTs=seg=='lr'||seg=='gr';$('wTs').style.display=hasTs?'flex':'none';const v=$('bva').valueAsNumber,fv=$('bfv').valueAsNumber,biTotal=Number.isFinite(v+fv)&&v>=0&&fv>=0?+(v+fv).toPrecision(15):null;
 if(bi&&!tri)$('kwh').value=biTotal??'';
@@ -117,7 +118,7 @@ const tsOn=hasTs&&$('ts').checked,tsOk=tsOn&&(seg=='lr'?P[+$('pot').value]<=6.9:
 if(tri){const tp=+$('tpo').value||0,tc=+$('tch').value||0,tv=+$('tva').value||0,tt=tp+tc+tv;o.kwh=tt;o.vz=tt>0?tv/tt:0;o.tri={p:tp,c:tc,v:tv};$('kwh').value=tt}
 else if(bi){o.kwh=biTotal;o.vz=o.kwh>0?v/o.kwh:0;o.biKwh={v,fv}}
 let cur=+($('tx').value=='1'?$('cur2'):$('cur')).value||0,cy=cur*365/o.days;const curL=cur;let gasR=null,oG=null,gcur=0;
-let rs=D[seg].filter(ativa).map(c=>calc(c,o)).filter(Boolean).sort((a,b)=>a.y1-b.y1);
+let rs=campaigns.map(c=>calc(c,o)).filter(Boolean).sort((a,b)=>a.y1-b.y1);
 if(!rs.length){$('out').textContent=o.index&&!Number.isFinite(o.om)?'Indica o OMIE médio para comparar planos indexados.':'Não há campanhas publicadas, válidas e compatíveis com os dados indicados.';return;}
 const mx=Math.max(...rs.map(r=>r.y1),cy),b=rs[0],sv=cy-b.y1;LAST={o,cur,cy,rs,seg,dual,gasR,oG,gcur,curL};detOpts(rs);['dl'].forEach(i=>{$(i).style.display='inline-block'});
 let h=`<div class="verdict">${cur<=0?`<div class="big">Mais barata: ${esc(b.c.n)}${dual?' + '+gasR.c.n:''}</div><div>Custa ${eur(b.y1)}/ano. Indica o valor atual para ver a poupança.</div>`:sv>0?`<div class="big">Compensa mais: ${esc(b.c.n)}${dual?' + '+gasR.c.n:''}</div><div>Poupas <b>${eur(sv)}/ano</b> (${eur(sv/12)}/mês) face aos ${eur(cur)} que pagas por fatura${b.bo?' – já com o bónus do 1.º ano':''}.</div>`:`<div class="big">O teu contrato atual já é mais barato</div><div>A melhor campanha (${esc(b.c.n)}${dual?' + '+gasR.c.n:''}) custaria ${eur(b.y1-cy)}/ano a mais.</div>`}</div>`;
@@ -145,7 +146,7 @@ const selR=()=>(DETREF&&LAST&&LAST.rs.find((r,i)=>(r.c.r||String(i))===DETREF))|
 const cleanT=t=>String(t||'').replace(/[<>&"'`]/g,'');
 const pdfName=()=>'proposta_'+(cleanT($('nome').value).trim().replace(/\s+/g,'_').slice(0,40)||'cliente')+'_'+hojeISO()+'.pdf';
 async function makePdf(mode){const L=LAST,st=$('dls');if(!L)return;
-if(!L.rs.every(r=>ativa(r.c))){run();return;}
+if(!L.rs.every(r=>disponivel(r.c))){run();return;}
 try{st.textContent='A gerar PDF…';const{jsPDF}=window.jspdf,d=new jsPDF({unit:'mm',format:'a4'}),g=L.seg[0]=='g',o=L.o;
 const hdr=()=>{d.addImage(LG1,'PNG',14,10,56,12.7);d.addImage(LG2,'JPEG',140,9,56,LG2H);d.setDrawColor(0,164,67);d.setLineWidth(.6);d.line(14,34,196,34)};
 hdr();d.setTextColor(20,35,26);d.setFont('helvetica','bold');d.setFontSize(16);d.text('Comparação de campanhas Iberdrola',14,44);
@@ -215,6 +216,7 @@ catch(e){st.textContent='Não foi possível gerar o PDF.';}}
 
 const hojeISO=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format();
 const ativa=c=>(!c.start||c.start<=hojeISO())&&c.end>=hojeISO();
+const disponivel=c=>ativa(c)&&(!c.campaignB||$('cb').checked);
 let D={lr:[],ln:[],lc:[],gr:[],gn:[]}, LAST=null, DETREF='', CATSTATE='loading';
 const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const lnk=c=>esc(c.n),campUrl=()=>'';

@@ -12,11 +12,13 @@ export const reviewSchema = z.object({
   name: z.string().trim().max(100), ref: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{0,48}$/),
   start: z.union([z.literal(""), z.iso.date()]), end: z.union([z.literal(""), z.iso.date()]),
   segment: z.enum(["lr", "ln", "lc", "gr", "gn"]), type: z.enum(["consult", "fixed", "index", "smart", "gas"]),
-  detectedTri: z.boolean(), service: z.number().min(0).max(200).nullable(),
+  detectedTri: z.boolean(), campaignB: z.boolean().optional(), service: z.number().min(0).max(200).nullable(),
   bonus: z.object({ total: z.number().min(0).max(5000), per: z.number().min(0).max(5000) }).nullable(),
   notes: z.string().trim().max(1500), prices: z.record(priceKey, vector),
 });
 export type Review = z.infer<typeof reviewSchema>;
+// This reference was already published before the classification field existed.
+export const isCampaignB = (r: Pick<Review, "ref" | "campaignB">) => r.campaignB ?? r.ref === "MCASA264B100";
 export function priceRows(r: Review): [string, string][] {
   if (r.type === "consult") return [];
   if (r.type === "gas") return Array.from({ length: 4 }, (_, i): [string, string][] => [[`term${i}`, `Escalão ${i + 1} · fixo (€/dia)`], [`energy${i}`, `Escalão ${i + 1} · energia (€/kWh)`]]).flat();
@@ -56,6 +58,6 @@ export function publicationError(r: Review) {
 }
 export function campaignCatalog(rows: { review: Review }[], today = portugalDate()) {
   const result = { lr: [] as Review[], ln: [] as Review[], lc: [] as Review[], gr: [] as Review[], gn: [] as Review[] };
-  for (const { review: r } of rows) if (r.type !== "consult" && (!r.start || r.start <= today) && r.end >= today && !publicationError(r)) result[r.segment].push(r);
+  for (const { review: r } of rows) if (r.type !== "consult" && (!r.start || r.start <= today) && r.end >= today && !publicationError(r)) result[r.segment].push({ ...r, campaignB: isCampaignB(r) });
   return result;
 }

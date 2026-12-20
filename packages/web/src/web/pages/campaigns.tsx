@@ -1,13 +1,13 @@
 import { useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ClipboardList, FileDown, FilePlus2 } from "lucide-react";
-import { emptyReview, columns, isTriReference, priceRows, PRICE_LABELS, publicationError, SEGMENTS, TYPES, type Review } from "../../api/shared/campaigns";
+import { emptyReview, columns, isCampaignB, isTriReference, priceRows, PRICE_LABELS, publicationError, SEGMENTS, TYPES, type Review } from "../../api/shared/campaigns";
 import { useMe } from "../components/me";
 import { client, errorMessage } from "../lib/api";
 import { campaignListOptions, catalogOptions, useCampaigns } from "../queries/campaigns";
 
 type Item = Awaited<ReturnType<typeof client.campaigns.list>>["items"][number];
-type Draft = Pick<Item, "id" | "filename" | "revision" | "review" | "evidence">;
+type Editor = Pick<Item, "id" | "filename" | "revision" | "evidence"> & { state: "draft" | "published"; review: Review };
 const box = "rounded-xl border border-border bg-card p-4 sm:p-5";
 const input = "mt-1 block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm text-foreground placeholder:text-muted-foreground";
 const action = "inline-flex items-center justify-center gap-2 rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted disabled:opacity-45";
@@ -32,55 +32,70 @@ export default function CampaignsPage() {
   const admin = role === "admin";
   const qc = useQueryClient(), list = useCampaigns();
   const uploadRef = useRef<HTMLInputElement>(null), editorRef = useRef<HTMLElement>(null);
-  const [draft, setDraft] = useState<Draft | null>(null);
+  const [draft, setDraft] = useState<Editor | null>(null);
   const [confirmed, confirm] = useState(false);
   const [busy, setBusy] = useState("");
   const [toast, setToast] = useState("");
+  const [uploadNotices, setUploadNotices] = useState<string[]>([]);
   const [failure, setFailure] = useState("");
   const [detail, setDetail] = useState<string | null>(null);
   const [retire, setRetire] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [download, setDownload] = useState("");
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: campaignListOptions.queryKey }), qc.invalidateQueries({ queryKey: catalogOptions.queryKey })]);
-  const edit = (next: Draft | null) => {
-    setDraft(next); confirm(false); setFailure("");
+  const edit = (next: Editor | null) => {
+    setRetire(null); setDraft(next); confirm(false); setFailure("");
     if (next) requestAnimationFrame(() => editorRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
   };
   const update = (patch: Partial<Review>) => {
     confirm(false); setDraft(d => d && ({ ...d, review: { ...d.review, ...patch } }));
   };
-  const load = async (file: File) => {
-    setFailure(""); setToast("");
-    if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > 2 * 1024 * 1024) { setFailure("Escolha um PDF até 2 MiB."); return; }
-    setBusy("A carregar o PDF…");
-    try {
-      const { id, url } = await client.campaigns.prepare({ filename: file.name, size: file.size });
-      const response = await fetch(url, { method: "PUT", headers: { "content-type": "application/pdf" }, body: file });
-      if (!response.ok) throw new Error("Não foi possível carregar o PDF no armazenamento privado.");
-      await client.campaigns.finish({ id });
-      let next: Draft = { id, filename: file.name, revision: 0, review: { ...emptyReview, detectedTri: isTriReference(file.name) }, evidence: "" };
+  const load = async (files: File[]) => {
+    if (draft || busy) return;
+    setFailure(""); setToast(""); setRetire(null); setUploadNotices([]);
+    let saved = 0;
+    let single: Editor | null = null;
+    for (const [i, file] of files.entries()) {
+      const progress = (message: string) => setBusy(`${i + 1}/${files.length} · ${file.name} — ${message}`);
+      const notice = (message: string) => setUploadNotices(previous => [...previous, `${file.name}: ${message}`]);
+      progress("A carregar o PDF…");
       try {
-        const { extractCampaign } = await import("../lib/campaign-ocr");
-        const result = await extractCampaign(file, setBusy);
-        next = { ...next, ...result };
-        next = { ...next, ...await client.campaigns.save({ id, revision: 0, ...result, publish: false, confirmed: false }) };
-        setToast("Leitura terminada. Compare os valores com o PDF antes de publicar.");
-      } catch { setToast("PDF guardado. A leitura automática não ficou concluída; confirme ou complete os dados manualmente."); }
-      edit(next);
-    } catch (e) { setFailure(errorMessage(e)); }
-    finally { setBusy(""); await refresh(); }
+        if (!/\.pdf$/i.test(file.name) || file.size < 5 || file.size > 2 * 1024 * 1024) throw new Error("Escolha um PDF até 2 MiB.");
+        const { id, url } = await client.campaigns.prepare({ filename: file.name, size: file.size });
+        const response = await fetch(url, { method: "PUT", headers: { "content-type": "application/pdf" }, body: file });
+        if (!response.ok) throw new Error("Não foi possível carregar o PDF no armazenamento privado.");
+        await client.campaigns.finish({ id });
+        saved++;
+        let next: Editor = { id, filename: file.name, state: "draft", revision: 0, review: { ...emptyReview, detectedTri: isTriReference(file.name) }, evidence: "" };
+        try {
+          const { extractCampaign } = await import("../lib/campaign-ocr");
+          const result = await extractCampaign(file, progress);
+          next = { ...next, ...result };
+          const stored = await client.campaigns.save({ id, revision: 0, ...result, publish: false, confirmed: false });
+          next = { ...next, revision: stored.revision };
+        } catch { notice("PDF guardado em rascunho; não foi possível guardar a leitura automática. Reveja a ficha manualmente."); }
+        if (files.length === 1) single = next;
+      } catch (e) { notice(errorMessage(e)); }
+    }
+    try {
+      await refresh();
+      if (single) edit(single);
+      else if (saved) setFilter("draft");
+      setToast(saved === 0 ? "Nenhum PDF foi guardado." : `${saved} de ${files.length} ${files.length === 1 ? "PDF guardado" : "PDFs guardados"} em rascunho. Reveja as fichas antes de publicar.`);
+    } finally { setBusy(""); }
   };
   const save = async (publish: boolean) => {
     if (!draft) return;
+    const editingPublished = draft.state === "published";
     const problem = publish && publicationError(draft.review);
     if (problem) { setFailure(problem); return; }
-    setBusy(publish ? "A publicar…" : "A guardar o rascunho…"); setFailure(""); setToast("");
+    setBusy(editingPublished ? "A guardar as alterações…" : publish ? "A publicar…" : "A guardar o rascunho…"); setFailure(""); setToast("");
     try {
       const { id, revision, review, evidence } = draft;
       const saved = await client.campaigns.save({ id, revision, review, evidence, publish, confirmed });
-      if (publish) edit(null); else setDraft({ ...draft, revision: saved.revision });
+      if (publish) edit(null); else setDraft({ ...draft, revision: saved.revision, review: { ...review, campaignB: isCampaignB(review) } });
       confirm(false);
-      setToast(publish ? "Ficha publicada." : "Rascunho guardado.");
+      setToast(editingPublished ? "Alterações guardadas na ficha publicada." : publish ? "Ficha publicada." : "Rascunho guardado.");
       await refresh();
     } catch (e) { setFailure(errorMessage(e)); }
     finally { setBusy(""); }
@@ -100,45 +115,51 @@ export default function CampaignsPage() {
     finally { setBusy(""); }
   };
   const r = draft?.review;
+  const editingPublished = draft?.state === "published";
   const shown = list.data?.items.filter(item => filter === "all" || (filter === "active" ? status(item, list.data.today) === "Ativa no RES/NEG" : filter === item.state));
   return <section className="space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3"><ClipboardList className="mt-1 size-6 text-primary" /><div><h1 className="text-2xl font-bold">Campanhas</h1><p className="text-sm text-muted-foreground">Consulte as fichas publicadas e veja quais estão disponíveis no simulador RES/NEG.</p></div></div>
-      {admin && <div><input aria-label="PDF da campanha" type="file" accept="application/pdf,.pdf" ref={uploadRef} className="hidden" onChange={e => { const f = e.target.files?.[0]; e.target.value = ""; if (f) void load(f); }} /><button type="button" className={primary} disabled={Boolean(busy || draft)} onClick={() => uploadRef.current?.click()}><FilePlus2 className="size-4" /> Carregar ficha PDF</button><p className="mt-1 text-xs text-muted-foreground">Até 2 MiB · um PDF de cada vez</p></div>}
+      {admin && <div><input aria-label="PDFs das campanhas" type="file" accept="application/pdf,.pdf" multiple ref={uploadRef} className="hidden" onChange={e => { const files = Array.from(e.target.files ?? []); e.target.value = ""; if (files.length) void load(files); }} /><button type="button" className={primary} disabled={Boolean(busy || draft)} onClick={() => uploadRef.current?.click()}><FilePlus2 className="size-4" /> Carregar fichas PDF</button><p className="mt-1 text-xs text-muted-foreground">Até 2 MiB por PDF · seleção múltipla</p></div>}
     </header>
     {(toast || busy) && <output className="block rounded-lg border border-border bg-card px-4 py-2 text-sm">{busy || toast}</output>}
+    {uploadNotices.length > 0 && <ul aria-label="Avisos do carregamento" className="list-disc space-y-1 rounded-lg border border-border bg-card py-2 pl-8 pr-4 text-sm">{uploadNotices.map((notice, i) => <li key={i} className="break-words">{notice}</li>)}</ul>}
     {failure && <p role="alert" className="rounded-lg border border-destructive/40 bg-destructive/5 px-4 py-2 text-sm text-destructive">{failure}</p>}
     {admin && draft && r && <section ref={editorRef} className={`${box} scroll-mt-20 space-y-4`} aria-label="Revisão da ficha">
-      <div className="flex flex-wrap justify-between gap-2"><div><h2 className="font-bold">Rever ficha antes de publicar</h2><p className="break-all text-sm text-muted-foreground">{draft.filename}</p></div><button className={action} onClick={() => void downloadPdf(draft.id)} disabled={download === draft.id}><FileDown className="size-4" /> PDF original</button></div>
+      <div className="flex flex-wrap justify-between gap-2"><div><h2 className="font-bold">{editingPublished ? "Editar revisão da ficha publicada" : "Rever ficha antes de publicar"}</h2><p className="break-all text-sm text-muted-foreground">{draft.filename}</p></div><button className={action} onClick={() => void downloadPdf(draft.id)} disabled={download === draft.id}><FileDown className="size-4" /> PDF original</button></div>
       <p className="text-sm text-muted-foreground">Confirme a validade, o tipo de tarifa e todos os preços com o PDF. Os números nas colunas já incluem os descontos indicados. Não deduza o preço a partir de outra coluna.</p>
-      {r.detectedTri && <p className="rounded-lg bg-muted p-3 text-sm">Foi detetado um plano tri-horário. A ficha pode ser publicada apenas para consulta.</p>}
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        <label className={label}>Nome da campanha<input className={input} maxLength={100} aria-label="Nome da campanha" value={r.name} onChange={e => update({ name: e.target.value })} /></label>
-        <label className={label}>Referência<input className={input} maxLength={48} aria-label="Referência" value={r.ref} onChange={e => update({ ref: e.target.value.toUpperCase() })} /></label>
-        <label className={label}>Segmento<select className={input} value={r.segment} onChange={e => update({ segment: e.target.value as Review["segment"] })}>{Object.entries(SEGMENTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-        <label className={label}>Início da validade (opcional)<input className={input} type="date" aria-label="Início da validade" value={r.start} onChange={e => update({ start: e.target.value })} /></label>
-        <label className={label}>Fim da validade<input className={input} type="date" aria-label="Fim da validade" value={r.end} onChange={e => update({ end: e.target.value })} /></label>
-        <label className={label}>Tipo de preço<select className={input} value={r.type} disabled={r.detectedTri} onChange={e => update({ type: e.target.value as Review["type"], service: null })}>{Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
-      </div>
-      {r.type !== "consult" && <>
-        {(r.type === "fixed" || r.type === "gas") && <div className="flex flex-wrap items-end gap-3">
-          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Incluir colunas com serviço adicional" checked={r.service !== null} onChange={e => update({ service: e.target.checked ? 0 : null })} /> Incluir colunas com serviço adicional</label>
-          {r.service !== null && <div className={label}>Mensalidade do serviço (€, sem IVA)<PriceInput value={r.service || null} title="Mensalidade do serviço" onValue={v => update({ service: v ?? 0 })} /></div>}
-          {r.service === null && Object.values(r.prices).some(v => v.length === 5) && <p className="w-full text-sm text-muted-foreground">O OCR detetou cinco colunas. Para simular com serviço, ative-as e indique o preço mensal confirmado. Sem serviço só são usadas as primeiras três.</p>}
-        </div>}
-        <p className="text-sm text-muted-foreground">Deixe vazias as linhas que não se aplicam. Uma linha com preços tem de estar completa. FE = fatura eletrónica; DD = débito direto.</p>
-        <div className="overflow-x-auto rounded-lg border border-border">
-          <table className="w-full text-sm"><thead className="bg-muted"><tr><th scope="col" className="min-w-36 p-2 text-left">Potência / período</th>{Array.from({ length: columns(r) }, (_, i) => <th scope="col" key={i} className="min-w-24 p-2 text-right text-xs">{columns(r) === 1 ? "Preço / coeficiente" : i === 2 && r.service === null ? "FE + DD" : PRICE_LABELS[i]}</th>)}</tr></thead>
-            <tbody>{priceRows(r).map(([key, name]) => <tr className="border-t border-border" key={key}><th scope="row" className="p-2 text-left font-medium">{name}</th>{Array.from({ length: columns(r) }, (_, i) => <td className="p-1.5" key={i}><PriceInput title={`${name} — ${columns(r) === 1 ? "valor" : i === 2 && r.service === null ? "FE + DD" : PRICE_LABELS[i]}`} value={r.prices[key]?.[i]} onValue={v => { const row = [...(r.prices[key] ?? [])]; while (row.length <= i) row.push(null); row[i] = v; update({ prices: { ...r.prices, [key]: row } }); }} /></td>)}</tr>)}</tbody>
-          </table>
+      {editingPublished && <p className="text-sm text-muted-foreground">A revisão atual mantém-se publicada até guardar as alterações. O PDF original não será substituído.</p>}
+      <fieldset disabled={Boolean(busy)} className="min-w-0 space-y-4">
+        {r.detectedTri && <p className="rounded-lg bg-muted p-3 text-sm">Foi detetado um plano tri-horário. A ficha pode ser publicada apenas para consulta.</p>}
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <label className={label}>Nome da campanha<input className={input} maxLength={100} aria-label="Nome da campanha" value={r.name} onChange={e => update({ name: e.target.value })} /></label>
+          <label className={label}>Referência<input className={input} maxLength={48} aria-label="Referência" value={r.ref} onChange={e => update({ ref: e.target.value.toUpperCase() })} /></label>
+          <label className={label}>Segmento<select className={input} value={r.segment} onChange={e => update({ segment: e.target.value as Review["segment"] })}>{Object.entries(SEGMENTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label className={label}>Início da validade (opcional)<input className={input} type="date" aria-label="Início da validade" value={r.start} onChange={e => update({ start: e.target.value })} /></label>
+          <label className={label}>Fim da validade<input className={input} type="date" aria-label="Fim da validade" value={r.end} onChange={e => update({ end: e.target.value })} /></label>
+          <label className={label}>Tipo de preço<select className={input} value={r.type} disabled={r.detectedTri} onChange={e => update({ type: e.target.value as Review["type"], service: null })}>{Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         </div>
-        <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Incluir bónus em euros na fatura" checked={r.bonus !== null} onChange={e => update({ bonus: e.target.checked ? { total: 0, per: 0 } : null })} /> Incluir bónus em euros na fatura</label>
-        {r.bonus && <div className="grid max-w-md grid-cols-2 gap-3"><div className={label}>Total (€)<PriceInput title="Bónus total" value={r.bonus.total || null} onValue={v => update({ bonus: { ...r.bonus!, total: v ?? 0 } })} /></div><div className={label}>Por fatura (€)<PriceInput title="Bónus por fatura" value={r.bonus.per || null} onValue={v => update({ bonus: { ...r.bonus!, per: v ?? 0 } })} /></div></div>}
-      </>}
-      <label className={label}>Notas / condições da ficha<textarea className={input} rows={2} maxLength={1500} aria-label="Notas / condições da ficha" value={r.notes} onChange={e => update({ notes: e.target.value })} /></label>
-      {draft.evidence && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer font-medium">Ver texto extraído (PDF e OCR)</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{draft.evidence}</pre></details>}
-      <label className="flex items-start gap-2 text-sm"><input className="mt-0.5" type="checkbox" aria-label="Confirmei os dados, os preços e as condições de elegibilidade com a ficha original." checked={confirmed} onChange={e => confirm(e.target.checked)} /> Confirmei os dados, os preços e as condições de elegibilidade com a ficha original.</label>
-      <div className="flex flex-wrap gap-2"><button className={primary} disabled={Boolean(busy) || !confirmed} onClick={() => void save(true)}>Publicar ficha</button><button className={action} disabled={Boolean(busy)} onClick={() => void save(false)}>Guardar rascunho</button><button className={action} disabled={Boolean(busy)} onClick={() => edit(null)}>Fechar revisão</button></div>
+        <div className="space-y-1"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Campanha B" checked={isCampaignB(r)} onChange={e => update({ campaignB: e.target.checked })} /> Campanha B</label><p className="text-sm text-muted-foreground">A ficha só entra no RES/NEG quando «Incluir Campanha B» estiver ativo.</p></div>
+        {r.type !== "consult" && <>
+          {(r.type === "fixed" || r.type === "gas") && <div className="flex flex-wrap items-end gap-3">
+            <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Incluir colunas com serviço adicional" checked={r.service !== null} onChange={e => update({ service: e.target.checked ? 0 : null })} /> Incluir colunas com serviço adicional</label>
+            {r.service !== null && <div className={label}>Mensalidade do serviço (€, sem IVA)<PriceInput value={r.service || null} title="Mensalidade do serviço" onValue={v => update({ service: v ?? 0 })} /></div>}
+            {r.service === null && Object.values(r.prices).some(v => v.length === 5) && <p className="w-full text-sm text-muted-foreground">O OCR detetou cinco colunas. Para simular com serviço, ative-as e indique o preço mensal confirmado. Sem serviço só são usadas as primeiras três.</p>}
+          </div>}
+          <p className="text-sm text-muted-foreground">Deixe vazias as linhas que não se aplicam. Uma linha com preços tem de estar completa. FE = fatura eletrónica; DD = débito direto.</p>
+          <div className="overflow-x-auto rounded-lg border border-border">
+            <table className="w-full text-sm"><thead className="bg-muted"><tr><th scope="col" className="min-w-36 p-2 text-left">Potência / período</th>{Array.from({ length: columns(r) }, (_, i) => <th scope="col" key={i} className="min-w-24 p-2 text-right text-xs">{columns(r) === 1 ? "Preço / coeficiente" : i === 2 && r.service === null ? "FE + DD" : PRICE_LABELS[i]}</th>)}</tr></thead>
+              <tbody>{priceRows(r).map(([key, name]) => <tr className="border-t border-border" key={key}><th scope="row" className="p-2 text-left font-medium">{name}</th>{Array.from({ length: columns(r) }, (_, i) => <td className="p-1.5" key={i}><PriceInput title={`${name} — ${columns(r) === 1 ? "valor" : i === 2 && r.service === null ? "FE + DD" : PRICE_LABELS[i]}`} value={r.prices[key]?.[i]} onValue={v => { const row = [...(r.prices[key] ?? [])]; while (row.length <= i) row.push(null); row[i] = v; update({ prices: { ...r.prices, [key]: row } }); }} /></td>)}</tr>)}</tbody>
+            </table>
+          </div>
+          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Incluir bónus em euros na fatura" checked={r.bonus !== null} onChange={e => update({ bonus: e.target.checked ? { total: 0, per: 0 } : null })} /> Incluir bónus em euros na fatura</label>
+          {r.bonus && <div className="grid max-w-md grid-cols-2 gap-3"><div className={label}>Total (€)<PriceInput title="Bónus total" value={r.bonus.total || null} onValue={v => update({ bonus: { ...r.bonus!, total: v ?? 0 } })} /></div><div className={label}>Por fatura (€)<PriceInput title="Bónus por fatura" value={r.bonus.per || null} onValue={v => update({ bonus: { ...r.bonus!, per: v ?? 0 } })} /></div></div>}
+        </>}
+        <label className={label}>Notas / condições da ficha<textarea className={input} rows={2} maxLength={1500} aria-label="Notas / condições da ficha" value={r.notes} onChange={e => update({ notes: e.target.value })} /></label>
+        {draft.evidence && <details className="rounded-lg border border-border p-3 text-sm"><summary className="cursor-pointer font-medium">Ver texto extraído (PDF e OCR)</summary><pre className="mt-2 max-h-72 overflow-auto whitespace-pre-wrap break-words text-xs">{draft.evidence}</pre></details>}
+        <label className="flex items-start gap-2 text-sm"><input className="mt-0.5" type="checkbox" aria-label="Confirmei os dados, os preços e as condições de elegibilidade com a ficha original." checked={confirmed} onChange={e => confirm(e.target.checked)} /> Confirmei os dados, os preços e as condições de elegibilidade com a ficha original.</label>
+        <div className="flex flex-wrap gap-2"><button className={primary} disabled={Boolean(busy) || !confirmed} onClick={() => void save(true)}>{editingPublished ? "Guardar alterações" : "Publicar ficha"}</button>{!editingPublished && <button className={action} disabled={Boolean(busy)} onClick={() => void save(false)}>Guardar rascunho</button>}<button className={action} disabled={Boolean(busy)} onClick={() => edit(null)}>Fechar revisão</button></div>
+      </fieldset>
       {failure && <p className="text-sm text-destructive">{failure}</p>}
     </section>}
     <section className={`${box} space-y-3`} aria-label="Fichas de campanha">
@@ -149,10 +170,11 @@ export default function CampaignsPage() {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0"><h3 className="break-words font-semibold">{item.review.name || item.filename}</h3><p className="text-xs text-muted-foreground">{item.review.ref || "Sem referência"} · {SEGMENTS[item.review.segment]} · Validade: {date(item.review.end)}</p></div>
             <div className="flex flex-wrap items-center gap-2"><span className={`rounded-full px-2 py-1 text-xs font-medium ${badge === "Ativa no RES/NEG" ? "bg-primary/10 text-primary" : "bg-muted text-muted-foreground"}`}>{badge}</span>
+              {item.review.campaignB && <span className="rounded-full bg-muted px-2 py-1 text-xs font-medium text-muted-foreground">Campanha B</span>}
               {item.ready && <button className={action} onClick={() => void downloadPdf(item.id)} disabled={download === item.id}><FileDown className="size-4" /> PDF</button>}
               {item.state !== "draft" && <button className={action} aria-expanded={detail === item.id} onClick={() => setDetail(detail === item.id ? null : item.id)}>Detalhes</button>}
-              {admin && item.ready && item.state === "draft" && <button className={action} disabled={Boolean(busy || draft)} onClick={() => edit(item)}>Rever</button>}
-              {admin && item.state === "published" && <button className={action} disabled={Boolean(busy)} onClick={() => setRetire(retire === item.id ? null : item.id)}>Retirar</button>}
+              {admin && item.ready && (item.state === "draft" || item.state === "published") && <button className={action} disabled={Boolean(busy || draft)} onClick={() => { if (item.state !== "archived") edit({ ...item, state: item.state }); }}>{item.state === "published" ? "Editar revisão" : "Rever"}</button>}
+              {admin && item.state === "published" && <button className={action} disabled={Boolean(busy || draft)} onClick={() => setRetire(retire === item.id ? null : item.id)}>Retirar</button>}
             </div>
           </div>
           {retire === item.id && <div className="mt-2 rounded-lg border border-border p-3 text-sm"><p>A campanha deixa de estar disponível no simulador. O PDF permanece acessível.</p><div className="mt-2 flex gap-2"><button className={primary} disabled={Boolean(busy)} onClick={() => void archive(item.id)}>Confirmar retirada</button><button className={action} onClick={() => setRetire(null)}>Cancelar</button></div></div>}

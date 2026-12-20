@@ -5,7 +5,7 @@ import { db } from "../database";
 import { energyCampaigns as table } from "../database/schema";
 import { isPdf, MAX_PDF_BYTES, privatePdfStorage, validPdfName } from "../lib/private-pdfs";
 import { adminOnly, authed } from "../middleware/auth";
-import { campaignCatalog, emptyReview, isTriReference, portugalDate, publicationError, reviewSchema } from "../shared/campaigns";
+import { campaignCatalog, emptyReview, isCampaignB, isTriReference, portugalDate, publicationError, reviewSchema } from "../shared/campaigns";
 
 const target = z.object({ id: z.uuid() });
 const stage = (id: string) => `rz-campaign-pdfs/stage/${id}`;
@@ -31,7 +31,7 @@ export const campaigns = {
   list: authed.handler(async ({ context }) => {
     const admin = context.user.role === "admin";
     const rows = await db.select().from(table).where(admin ? undefined : and(ne(table.state, "draft"), isNotNull(table.objectKey))).orderBy(desc(table.createdAt));
-    return { today: portugalDate(), items: rows.map(({ objectKey, evidence, ...row }) => ({ ...row, ready: Boolean(objectKey), evidence: admin ? evidence : "" })) };
+    return { today: portugalDate(), items: rows.map(({ objectKey, evidence, ...row }) => ({ ...row, review: { ...row.review, campaignB: isCampaignB(row.review) }, ready: Boolean(objectKey), evidence: admin ? evidence : "" })) };
   }),
   prepare: adminWrite.input(z.object({ filename: z.string().trim().refine(validPdfName, "Selecione um PDF com um nome válido."), size: z.number().int().min(5).max(MAX_PDF_BYTES) })).handler(async ({ input }) => {
     const id = crypto.randomUUID();
@@ -56,18 +56,19 @@ export const campaigns = {
   }),
   save: adminWrite.input(target.extend({ review: reviewSchema, evidence: z.string().max(20000), revision: z.number().int().nonnegative(), publish: z.boolean(), confirmed: z.boolean() })).handler(async ({ input }) => {
     const row = await find(input.id);
-    if (!row.objectKey || row.state !== "draft" || row.revision !== input.revision) throw conflict();
-    const review = { ...input.review, detectedTri: input.review.detectedTri || row.review.detectedTri || isTriReference(input.review.ref) };
+    const editingPublished = row.state === "published";
+    if (!row.objectKey || row.state === "archived" || editingPublished && !input.publish || row.revision !== input.revision) throw conflict();
+    const review = { ...input.review, campaignB: isCampaignB(input.review), detectedTri: input.review.detectedTri || row.review.detectedTri || isTriReference(input.review.ref) };
     if (input.publish) {
       const problem = publicationError(review);
-      if (!input.confirmed || problem) throw new ORPCError("BAD_REQUEST", { message: problem ?? "Confirme a revisão da ficha antes de publicar." });
-      const [existing] = await db.select({ id: table.id }).from(table).where(and(eq(table.state, "published"), eq(table.ref, review.ref)));
-      if (existing) throw new ORPCError("CONFLICT", { message: "Já existe uma ficha publicada com esta referência. Retire-a antes de publicar a nova versão." });
+      if (!input.confirmed || problem) throw new ORPCError("BAD_REQUEST", { message: problem ?? (editingPublished ? "Confirme a revisão da ficha antes de guardar." : "Confirme a revisão da ficha antes de publicar.") });
+      const [existing] = await db.select({ id: table.id }).from(table).where(and(eq(table.state, "published"), eq(table.ref, review.ref), ne(table.id, row.id)));
+      if (existing) throw new ORPCError("CONFLICT", { message: "Já existe outra ficha publicada com esta referência." });
     }
     try {
       const [updated] = await db.update(table).set({ review, evidence: input.evidence, ref: review.ref, revision: row.revision + 1,
-        ...(input.publish ? { state: "published" as const, publishedAt: new Date().toISOString() } : {}),
-      }).where(and(eq(table.id, row.id), eq(table.state, "draft"), eq(table.revision, input.revision))).returning({ id: table.id, revision: table.revision });
+        ...(input.publish && !editingPublished ? { state: "published" as const, publishedAt: new Date().toISOString() } : {}),
+      }).where(and(eq(table.id, row.id), eq(table.state, row.state), eq(table.revision, input.revision))).returning({ id: table.id, revision: table.revision });
       if (!updated) throw conflict();
       return updated;
     } catch (e) {

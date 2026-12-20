@@ -245,8 +245,26 @@ test("CRM integration: named imports, shared templates, internal chat and energy
     await resultOf(energy("save", review));
     expect((await energy("save", review)).status).toBe(409);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id, state: "published", evidence: "" })]));
-    expect((await resultOf(energy("catalog", undefined, call))).lr).toEqual([fixed]);
+    expect((await resultOf(energy("catalog", undefined, call))).lr).toEqual([{ ...fixed, campaignB: false }]);
+    const published = (await resultOf(energy("list"))).items.find((item: { id: string }) => item.id === id);
+    const edited = { ...fixed, name: "Campanha de teste revista", campaignB: true };
+    const edit = { ...review, revision: 1, review: edited };
+    expect((await energy("save", edit, sales)).status).toBe(403);
+    expect((await energy("save", { ...edit, confirmed: false })).status).toBe(400);
+    expect((await energy("save", { ...edit, publish: false })).status).toBe(409);
+    expect((await energy("save", { ...edit, review: { ...edited, prices: {} } })).status).toBe(400);
+    expect((await energy("save", { ...edit, review: { ...edited, ref: "TRIHOIND264", type: "consult" } })).status).toBe(409);
+    expect((await energy("save", { ...edit, id: tri })).status).toBe(400);
+    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([{ ...fixed, campaignB: false }]);
+    expect(await resultOf(energy("save", edit))).toEqual({ id, revision: 2 });
+    expect((await energy("save", edit)).status).toBe(409);
+    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([edited]);
+    expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id, review: edited, state: "published", publishedAt: published.publishedAt, filename: published.filename, ready: true, evidence: "" }),
+    ]));
+    expect(sqlite.query("SELECT object_key FROM energy_campaigns WHERE id = ?").get(id)).toEqual({ object_key: "private/file.pdf" });
     await resultOf(energy("archive", { id }));
+    expect((await energy("save", { ...edit, revision: 2 })).status).toBe(409);
     expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([]);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id, state: "archived", ready: true })]));
 
