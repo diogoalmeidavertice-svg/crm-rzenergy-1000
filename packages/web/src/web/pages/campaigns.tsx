@@ -42,6 +42,7 @@ export default function CampaignsPage() {
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [retire, setRetire] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
+  const [segmentFilter, setSegmentFilter] = useState("all");
   const [download, setDownload] = useState("");
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: campaignListOptions.queryKey }), qc.invalidateQueries({ queryKey: catalogOptions.queryKey })]);
   const edit = (next: Editor | null) => {
@@ -81,7 +82,7 @@ export default function CampaignsPage() {
     try {
       await refresh();
       if (single) edit(single);
-      else if (saved) setFilter("draft");
+      else if (saved) { setFilter("draft"); setSegmentFilter("all"); }
       setToast(saved === 0 ? "Nenhum PDF foi guardado." : `${saved} de ${files.length} ${files.length === 1 ? "PDF guardado" : "PDFs guardados"} em rascunho. Reveja as fichas antes de publicar.`);
     } finally { setBusy(""); }
   };
@@ -125,7 +126,9 @@ export default function CampaignsPage() {
   };
   const r = draft?.review;
   const editingPublished = draft?.state === "published";
-  const shown = list.data?.items.filter(item => filter === "all" || (filter === "active" ? status(item, list.data.today) === "Ativa no RES/NEG" : filter === item.state));
+  const shown = list.data?.items.filter(item =>
+    (segmentFilter === "all" || item.review.segment === segmentFilter) &&
+    (filter === "all" || (filter === "active" ? status(item, list.data.today) === "Ativa no RES/NEG" : filter === item.state)));
   return <section className="space-y-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="flex items-start gap-3"><ClipboardList className="mt-1 size-6 text-primary" /><div><h1 className="text-2xl font-bold">Campanhas</h1><p className="text-sm text-muted-foreground">Consulte as fichas publicadas e veja quais estão disponíveis no simulador RES/NEG.</p></div></div>
@@ -173,7 +176,16 @@ export default function CampaignsPage() {
       {failure && <p className="text-sm text-destructive">{failure}</p>}
     </section>}
     <section className={`${box} space-y-3`} aria-label="Fichas de campanha">
-      <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">Fichas de campanha</h2><select aria-label="Filtrar fichas" className="rounded-lg border border-border bg-background p-2 text-sm" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">Todas</option><option value="active">Ativas no RES/NEG</option><option value="published">Publicadas</option><option value="archived">Retiradas</option>{admin && <option value="draft">Rascunhos</option>}</select></div>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-bold">Fichas de campanha</h2>
+        <div className="flex flex-wrap gap-2">
+          <select aria-label="Filtrar por segmento" className="max-w-full rounded-lg border border-border bg-background p-2 text-sm" value={segmentFilter} onChange={e => setSegmentFilter(e.target.value)}>
+            <option value="all">Todos os segmentos</option>
+            {Object.entries(SEGMENTS).map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+          </select>
+          <select aria-label="Filtrar fichas" className="rounded-lg border border-border bg-background p-2 text-sm" value={filter} onChange={e => setFilter(e.target.value)}><option value="all">Todas</option><option value="active">Ativas no RES/NEG</option><option value="published">Publicadas</option><option value="archived">Retiradas</option>{admin && <option value="draft">Rascunhos</option>}</select>
+        </div>
+      </div>
       {list.isPending ? <p className="text-sm text-muted-foreground">A consultar fichas…</p> : list.isError ? <p className="text-sm">Não foi possível consultar as fichas. <button type="button" className="text-primary underline" onClick={() => void list.refetch()}>Tentar novamente</button></p> : !shown?.length ? <p className="text-sm text-muted-foreground">Não há fichas para mostrar.</p> : <ul className="divide-y divide-border">{shown.map(item => {
         const badge = status(item, list.data.today);
         return <li key={item.id} className="py-3">
