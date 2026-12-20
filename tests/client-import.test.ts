@@ -9,7 +9,7 @@ test("CRM integration: named imports, shared templates, internal chat and energy
   const dir = await mkdtemp(join(tmpdir(), "rz-quantity-"));
   const path = join(dir, "test.sqlite");
   const sqlite = new Database(path);
-  const env = { DATABASE_URL: pathToFileURL(path).href, DATABASE_AUTH_TOKEN: "", JWT_SECRET: "only-for-the-isolated-import-test" };
+  const env = { DATABASE_URL: pathToFileURL(path).href, DATABASE_AUTH_TOKEN: "", JWT_SECRET: "only-for-the-isolated-import-test", S3_ENDPOINT: "" };
   const prior = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   Object.assign(process.env, env);
   try {
@@ -232,9 +232,9 @@ test("CRM integration: named imports, shared templates, internal chat and energy
     const energy = (method: string, input?: unknown, token = admin) => request(`campaigns/${method}`, input, token);
     const fixed = { ...emptyReview, name: "Campanha de teste", ref: "FIXEDTEST", end: "2099-12-31", type: "fixed", prices: { p5: [0.6, 0.55, 0.5], s: [0.2, 0.19, 0.18] } };
     const review = { id, revision: 0, evidence: "OCR: só para administradores", publish: true, confirmed: true, review: fixed };
-    for (const [method, input] of Object.entries({ list: undefined, catalog: undefined, prepare: { filename: "ficha.pdf", size: 12 }, finish: { id }, save: review, archive: { id }, download: { id } })) {
+    for (const [method, input] of Object.entries({ list: undefined, catalog: undefined, prepare: { filename: "ficha.pdf", size: 12 }, finish: { id }, save: review, archive: { id }, removeDraft: { id, revision: 0 }, download: { id } })) {
       expect((await energy(method, input, "")).status).toBe(401);
-      if (["prepare", "finish", "save", "archive"].includes(method)) for (const token of [sales, call]) expect((await energy(method, input, token)).status).toBe(403);
+      if (["prepare", "finish", "save", "archive", "removeDraft"].includes(method)) for (const token of [sales, call]) expect((await energy(method, input, token)).status).toBe(403);
     }
     expect((await energy("download", { id }, sales)).status).toBe(404);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual([]);
@@ -263,11 +263,21 @@ test("CRM integration: named imports, shared templates, internal chat and energy
       expect.objectContaining({ id, review: edited, state: "published", publishedAt: published.publishedAt, filename: published.filename, ready: true, evidence: "" }),
     ]));
     expect(sqlite.query("SELECT object_key FROM energy_campaigns WHERE id = ?").get(id)).toEqual({ object_key: "private/file.pdf" });
+    expect((await energy("removeDraft", { id, revision: 2 })).status).toBe(409);
+    const upload = crypto.randomUUID();
+    newCampaign.run(upload, JSON.stringify(emptyReview));
+    expect((await energy("removeDraft", { id: upload, revision: 1 })).status).toBe(409);
+    expect((await energy("removeDraft", { id: upload, revision: 0 })).status).toBe(200);
+    expect((await energy("download", { id: upload })).status).toBe(404);
+    expect((await energy("removeDraft", { id: upload, revision: 0 })).status).toBe(409);
     await resultOf(energy("archive", { id }));
     expect((await energy("save", { ...edit, revision: 2 })).status).toBe(409);
     expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([]);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id, state: "archived", ready: true })]));
 
+    const triReviewed = { ...fixed, ref: "TRIHOIND264", type: "triIndex", segment: "ln", detectedTri: true, prices: { p11: [1.65], lossP: [1.2], lossC: [1.18], lossV: [1.13], accessP: [0.25], accessC: [0.05], accessV: [0.015], mfrr: [0.002], q: [0.025] } };
+    expect((await energy("save", { ...review, id: tri, revision: 1, review: triReviewed })).status).toBe(200);
+    expect((await resultOf(energy("catalog", undefined, sales))).ln).toEqual([{ ...triReviewed, campaignB: false }]);
     await resultOf(request("users/delete", { id: 4 }));
     expect((await chat("overview", undefined, call)).status).toBe(401);
     expect((await energy("catalog", undefined, call)).status).toBe(401);

@@ -76,6 +76,17 @@ export const campaigns = {
       throw e;
     }
   }),
+  removeDraft: adminWrite.input(target.extend({ revision: z.number().int().nonnegative() })).handler(async ({ input }) => {
+    const [row] = await db.delete(table).where(and(eq(table.id, input.id), eq(table.state, "draft"), eq(table.revision, input.revision))).returning({ objectKey: table.objectKey });
+    if (!row) throw conflict();
+    // Revoke CRM access first, without deleting the PDF of a concurrent publication.
+    try {
+      const store = privatePdfStorage();
+      const keys = [stage(input.id), ...(row.objectKey ? [row.objectKey] : [])];
+      const cleanup = await Promise.allSettled(keys.map(key => store.remove(key)));
+      if (cleanup.some(result => result.status === "rejected")) console.warn("[campaigns] draft PDF cleanup incomplete", input.id);
+    } catch { console.warn("[campaigns] draft PDF cleanup unavailable", input.id); }
+  }),
   archive: adminWrite.input(target).handler(async ({ input }) => {
     const [row] = await db.update(table).set({ state: "archived" }).where(and(eq(table.id, input.id), eq(table.state, "published"))).returning({ id: table.id });
     if (!row) throw conflict();

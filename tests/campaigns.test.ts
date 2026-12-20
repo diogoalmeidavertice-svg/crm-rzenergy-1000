@@ -21,7 +21,7 @@ test("OCR preserves columns and never fills missing or ambiguous digits", () => 
   const proposed = parseCampaign("Referência da Campanha: TEST2026", ocr, "ficha.pdf");
   expect(proposed).toMatchObject({ type: "fixed", ref: "TEST2026", end: fixture.end, prices: { p5: [0.6, 0.55, 0.5, 0.49, 0.48], s: [0.2, 0.19, null, 0.17, 0.16] } });
   expect(publicationError(proposed)).toMatch(/Complete/);
-  expect(parseCampaign("Plano Tri-horário Indexado\nOMIE", ocr, "ficha.pdf")).toMatchObject({ type: "consult", detectedTri: true, prices: {} });
+  expect(parseCampaign("Plano Tri-horário Indexado\nOMIE", "", "ficha.pdf")).toMatchObject({ type: "triIndex", detectedTri: true, prices: {} });
   expect(parseCampaign("Referência da Campanha: MCASA264DAZN\nOferta válida até 30/11/2026", ocr, "ficha.pdf")).toMatchObject({ ref: "MCASA264DAZN", end: "2026-11-30" });
   expect(parseCampaign("Validade da Proposta: 31/11/2026", "", "ficha.pdf").end).toBe("");
 });
@@ -39,4 +39,18 @@ test("Campaign B is explicit, with a fallback only for the known legacy referenc
   const catalog = campaignCatalog(rows.map(review => ({ review })), "2026-12-31");
   expect(catalog.lr.map(({ ref, campaignB }) => [ref, campaignB])).toEqual([["MCASA264B100", true], ["MCASA264B100", false], ["ANOTHER", true], ["BONUS100", false]]);
   expect(catalog.lr[3]?.bonus).toEqual({ total: 100, per: 10 });
+});
+
+
+test("tri-hourly indexed campaigns need confirmed power, access and losses by period", () => {
+  const parsed = parseCampaign("Plano Tri-horário Indexado\nOMIE\nERSE: Ponta (1,2013); Cheias (1,1810); Vazio (1,1291).\nOferta válida até 31/12/2026", "34,5 16560 0,2457 0,0524 0,0150 0,0019 POMIEp 0,0250", "TRIHOIND264_example.pdf");
+  expect(parsed).toMatchObject({ ref: "TRIHOIND264", type: "triIndex", prices: { lossP: [1.2013], lossC: [1.181], lossV: [1.1291], accessP: [0.2457], accessC: [0.0524], accessV: [0.015], q: [0.025] } });
+  expect(parsed.prices.p11).toBeUndefined();
+  expect(parsed.prices.mfrr).toBeUndefined();
+  expect(publicationError(parsed)).toMatch(/potência/);
+  const priced: Review = { ...parsed, prices: { ...parsed.prices, p11: [1.65], mfrr: [0.00194] } };
+  expect(publicationError(priced)).toBeNull();
+  expect(publicationError({ ...priced, prices: { ...priced.prices, lossV: [0] } })).toMatch(/vazio/);
+  expect(publicationError({ ...priced, segment: "gn" })).toMatch(/segmento/);
+  expect(campaignCatalog([{ review: { ...priced, type: "consult" } }, { review: priced }], "2026-12-31").lr).toEqual([{ ...priced, campaignB: false }]);
 });

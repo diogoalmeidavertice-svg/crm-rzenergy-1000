@@ -39,12 +39,13 @@ export default function CampaignsPage() {
   const [uploadNotices, setUploadNotices] = useState<string[]>([]);
   const [failure, setFailure] = useState("");
   const [detail, setDetail] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
   const [retire, setRetire] = useState<string | null>(null);
   const [filter, setFilter] = useState("all");
   const [download, setDownload] = useState("");
   const refresh = () => Promise.all([qc.invalidateQueries({ queryKey: campaignListOptions.queryKey }), qc.invalidateQueries({ queryKey: catalogOptions.queryKey })]);
   const edit = (next: Editor | null) => {
-    setRetire(null); setDraft(next); confirm(false); setFailure("");
+    setRetire(null); setDeleteTarget(null); setDraft(next); confirm(false); setFailure("");
     if (next) requestAnimationFrame(() => editorRef.current?.scrollIntoView({ block: "start", behavior: "smooth" }));
   };
   const update = (patch: Partial<Review>) => {
@@ -52,7 +53,7 @@ export default function CampaignsPage() {
   };
   const load = async (files: File[]) => {
     if (draft || busy) return;
-    setFailure(""); setToast(""); setRetire(null); setUploadNotices([]);
+    setFailure(""); setToast(""); setRetire(null); setDeleteTarget(null); setUploadNotices([]);
     let saved = 0;
     let single: Editor | null = null;
     for (const [i, file] of files.entries()) {
@@ -114,6 +115,14 @@ export default function CampaignsPage() {
     catch (e) { setFailure(errorMessage(e)); }
     finally { setBusy(""); }
   };
+  const removeDraft = async (item: Item) => {
+    setFailure(""); setToast(""); setBusy("A eliminar o rascunho…");
+    try {
+      await client.campaigns.removeDraft({ id: item.id, revision: item.revision });
+      setDeleteTarget(null); setToast("Rascunho eliminado."); await refresh();
+    } catch (e) { setFailure(errorMessage(e)); await refresh(); }
+    finally { setBusy(""); }
+  };
   const r = draft?.review;
   const editingPublished = draft?.state === "published";
   const shown = list.data?.items.filter(item => filter === "all" || (filter === "active" ? status(item, list.data.today) === "Ativa no RES/NEG" : filter === item.state));
@@ -130,16 +139,17 @@ export default function CampaignsPage() {
       <p className="text-sm text-muted-foreground">Confirme a validade, o tipo de tarifa e todos os preços com o PDF. Os números nas colunas já incluem os descontos indicados. Não deduza o preço a partir de outra coluna.</p>
       {editingPublished && <p className="text-sm text-muted-foreground">A revisão atual mantém-se publicada até guardar as alterações. O PDF original não será substituído.</p>}
       <fieldset disabled={Boolean(busy)} className="min-w-0 space-y-4">
-        {r.detectedTri && <p className="rounded-lg bg-muted p-3 text-sm">Foi detetado um plano tri-horário. A ficha pode ser publicada apenas para consulta.</p>}
+        {r.detectedTri && <p className="rounded-lg bg-muted p-3 text-sm">Foi detetado um plano tri-horário. Para o simular, selecione «Luz · tri-horária indexada» e confirme o preçário dos três períodos com a ficha original.</p>}
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           <label className={label}>Nome da campanha<input className={input} maxLength={100} aria-label="Nome da campanha" value={r.name} onChange={e => update({ name: e.target.value })} /></label>
           <label className={label}>Referência<input className={input} maxLength={48} aria-label="Referência" value={r.ref} onChange={e => update({ ref: e.target.value.toUpperCase() })} /></label>
           <label className={label}>Segmento<select className={input} value={r.segment} onChange={e => update({ segment: e.target.value as Review["segment"] })}>{Object.entries(SEGMENTS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
           <label className={label}>Início da validade (opcional)<input className={input} type="date" aria-label="Início da validade" value={r.start} onChange={e => update({ start: e.target.value })} /></label>
           <label className={label}>Fim da validade<input className={input} type="date" aria-label="Fim da validade" value={r.end} onChange={e => update({ end: e.target.value })} /></label>
-          <label className={label}>Tipo de preço<select className={input} value={r.type} disabled={r.detectedTri} onChange={e => update({ type: e.target.value as Review["type"], service: null })}>{Object.entries(TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+          <label className={label}>Tipo de preço<select aria-label="Tipo de preço" className={input} value={r.type} onChange={e => update({ type: e.target.value as Review["type"], service: null })}>{Object.entries(TYPES).filter(([k]) => !r.detectedTri || k === "consult" || k === "triIndex").map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
         </div>
         <div className="space-y-1"><label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Campanha B" checked={isCampaignB(r)} onChange={e => update({ campaignB: e.target.checked })} /> Campanha B</label><p className="text-sm text-muted-foreground">A ficha só entra no RES/NEG quando «Incluir Campanha B» estiver ativo.</p></div>
+        {r.type === "triIndex" && <p className="rounded-lg bg-muted p-3 text-sm">Preencha só as potências com tarifa indicada. Se a ficha indicar valores diferentes no texto e na tabela, confirme o valor aplicável antes de publicar. O OMIE estimado é introduzido no simulador por período.</p>}
         {r.type !== "consult" && <>
           {(r.type === "fixed" || r.type === "gas") && <div className="flex flex-wrap items-end gap-3">
             <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" aria-label="Incluir colunas com serviço adicional" checked={r.service !== null} onChange={e => update({ service: e.target.checked ? 0 : null })} /> Incluir colunas com serviço adicional</label>
@@ -174,9 +184,11 @@ export default function CampaignsPage() {
               {item.ready && <button className={action} onClick={() => void downloadPdf(item.id)} disabled={download === item.id}><FileDown className="size-4" /> PDF</button>}
               {item.state !== "draft" && <button className={action} aria-expanded={detail === item.id} onClick={() => setDetail(detail === item.id ? null : item.id)}>Detalhes</button>}
               {admin && item.ready && (item.state === "draft" || item.state === "published") && <button className={action} disabled={Boolean(busy || draft)} onClick={() => { if (item.state !== "archived") edit({ ...item, state: item.state }); }}>{item.state === "published" ? "Editar revisão" : "Rever"}</button>}
-              {admin && item.state === "published" && <button className={action} disabled={Boolean(busy || draft)} onClick={() => setRetire(retire === item.id ? null : item.id)}>Retirar</button>}
+              {admin && item.state === "draft" && <button className={`${action} text-destructive`} disabled={Boolean(busy || draft)} onClick={() => { setRetire(null); setDeleteTarget(deleteTarget === item.id ? null : item.id); }}>Eliminar rascunho</button>}
+              {admin && item.state === "published" && <button className={action} disabled={Boolean(busy || draft)} onClick={() => { setDeleteTarget(null); setRetire(retire === item.id ? null : item.id); }}>Retirar</button>}
             </div>
           </div>
+          {admin && item.state === "draft" && deleteTarget === item.id && <div className="mt-2 rounded-lg border border-destructive/40 p-3 text-sm"><p>Eliminar este rascunho e o respetivo PDF? Esta ação não pode ser desfeita.</p><div className="mt-2 flex gap-2"><button className={`${action} text-destructive`} disabled={Boolean(busy || draft)} onClick={() => void removeDraft(item)}>Confirmar eliminação</button><button className={action} disabled={Boolean(busy)} onClick={() => setDeleteTarget(null)}>Cancelar</button></div></div>}
           {retire === item.id && <div className="mt-2 rounded-lg border border-border p-3 text-sm"><p>A campanha deixa de estar disponível no simulador. O PDF permanece acessível.</p><div className="mt-2 flex gap-2"><button className={primary} disabled={Boolean(busy)} onClick={() => void archive(item.id)}>Confirmar retirada</button><button className={action} onClick={() => setRetire(null)}>Cancelar</button></div></div>}
           {detail === item.id && <div className="mt-2 space-y-1 rounded-lg bg-muted/60 p-3 text-sm"><p>{TYPES[item.review.type]} · Início: {date(item.review.start)}</p>{item.review.notes && <p className="whitespace-pre-wrap">{item.review.notes}</p>}<p className="text-muted-foreground">Consulte o PDF para confirmar os preços e as condições completas da oferta.</p></div>}
         </li>;

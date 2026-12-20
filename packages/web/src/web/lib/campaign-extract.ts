@@ -24,10 +24,10 @@ export function parseCampaign(text: string, ocr: string, filename: string): Revi
   const smart = /poupanca inteligente/.test(normalized);
   const ve = /veiculo eletrico/.test(normalized) || /^VE\d/.test(ref);
   const fixed = /preco\s+(?:da\s+)?potencia/.test(normalized) && /preco\s+(?:da\s+)?energia/.test(normalized) && !/\bgas natural\b/.test(simplify(lines.slice(0, 4).join(" ")));
-  const type = detectedTri ? "consult" : isIndex ? "index" : smart ? "smart" : fixed ? "fixed" : "consult";
+  const type = detectedTri ? isIndex ? "triIndex" : "consult" : isIndex ? "index" : smart ? "smart" : fixed ? "fixed" : "consult";
   const title = source.match(/^\s*(Plano [^\n]{3,72})/im)?.[1]?.trim();
   const name = (title || ref || filename.replace(/\.pdf$/i, "")) + (isDazn && !/DAZN/i.test(title ?? "") ? " · DAZN" : "");
-  const r: Review = { ...emptyReview, name: name.slice(0, 100), ref: isDazn && !ref.endsWith("DAZN") && ref ? `${ref.slice(0,43)}_DAZN` : ref, end: dates.sort()[0] ?? "", type, detectedTri, prices: {}, notes: detectedTri ? "Tarifa tri-horária de destino não suportada pelo RES/NEG." : isDazn ? "A ficha inclui um voucher DAZN; o valor do voucher não entra na simulação." : "" };
+  const r: Review = { ...emptyReview, name: name.slice(0, 100), ref: isDazn && !ref.endsWith("DAZN") && ref ? `${ref.slice(0,43)}_DAZN` : ref, end: dates.sort()[0] ?? "", type, detectedTri, prices: {}, notes: isDazn ? "A ficha inclui um voucher DAZN; o valor do voucher não entra na simulação." : "" };
   const offer = normalized.match(/beneficio de campanha de\s*(\d+[.,]\d{2})\s*€[\s\S]{0,110}?desconto de\s*(\d+[.,]\d{2})\s*€\s*por fatura/);
   if (offer && cents(offer[1]) >= cents(offer[2]) && cents(offer[2]) > 0) r.bonus = { total: cents(offer[1]), per: cents(offer[2]) };
   // These are published column prices, not undiscounted prices. Never apply the printed percentage again.
@@ -39,8 +39,8 @@ export function parseCampaign(text: string, ocr: string, filename: string): Revi
   if (type !== "consult") for (const line of lines) {
     const row = tokens(line), alias = (row[0] ?? "").replace(/[,.]/g, "");
     const idx = powerAliases.indexOf(alias);
-    const count = type === "index" ? 1 : fiveColumns ? 5 : 3;
-    if (idx >= 0 && row.length >= count + 1 && (type === "index" || row.length === count + 1)) set(`p${idx}`, row.slice(1, count + 1).map(decimal));
+    const count = type === "index" || type === "triIndex" ? 1 : fiveColumns ? 5 : 3;
+    if (idx >= 0 && (type === "triIndex" || idx < 10) && row.length >= count + 1 && (type === "index" || row.length === count + 1)) set(`p${idx}`, row.slice(1, count + 1).map(decimal));
     const low = simplify(line);
     const key = /simples\s*\/\s*simples/.test(low) ? "s" : /\/\s*fora\s+(?:de\s+)?vazio/.test(low) ? "fv" : /\/\s*vazio/.test(low) ? "v" : null;
     if (type === "fixed" && key) {
@@ -55,12 +55,22 @@ export function parseCampaign(text: string, ocr: string, filename: string): Revi
       if (/aplicavel nas 8 horas|maior consumo/.test(low) && !/\benergia\b/.test(low)) set("ex", values);
       if (/aplicavel nas restantes horas|^\s*o\s+\d[,.]/.test(low)) set("base", values);
     }
+    if (type === "triIndex" && idx >= 0 && row.length === 8 && /^pomie(?:p|pj)?$/i.test(row[6])) {
+      const values = [row[2], row[3], row[4], row[7]].map(decimal);
+      if (values.every(v => v !== null)) ["accessP", "accessC", "accessV", "q"].forEach((key, i) => set(key, [values[i]]));
+    }
     if (type === "index" && /pomie/.test(low)) {
       const i = row.findIndex(t => /^pomie/i.test(t));
       if (i >= 2 && i === row.length - 2) {
         set("access", [decimal(row[i-2])]); set("mfrr", [decimal(row[i-1])]); set("q", [decimal(row[i+1])]);
       }
     }
+  }
+  if (type === "triIndex") {
+    // Take the labelled coefficients from the text layer. Shared table cells and
+    // any conflicting figures must be checked against the original by the reviewer.
+    const loss = simplify(text).match(/ponta\s*\((\d[,.]\d{4,5})\)\s*;\s*cheias\s*\((\d[,.]\d{4,5})\)\s*;\s*vazio\s*\((\d[,.]\d{4,5})\)/);
+    if (loss) ["P", "C", "V"].forEach((key, i) => set(`loss${key}`, [decimal(loss[i + 1])]));
   }
   if (type === "index") {
     const loss = normalized.match(/coeficiente de perdas[\s\S]{0,180}?\berse\s*:\s*(\d[,.]\d{4,5})/);
