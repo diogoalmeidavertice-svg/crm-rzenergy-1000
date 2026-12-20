@@ -56,7 +56,6 @@ input,select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px
 <div id="wTos" class="hide"><label>TOS do concelho (€/kWh, opcional)</label><input id="tos" type="number" step="0.0001" value="0"></div>
 <div id="wOmTri" class="hide" style="grid-column:1/-1"><p class="note">Para estimar o plano tri-horário indexado, indica o OMIE médio de cada período, ponderado pelo perfil de consumo e antes das perdas.</p><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px"><div><label for="omP">OMIE ponta (€/kWh)</label><input id="omP" type="number" step="any"></div><div><label for="omC">OMIE cheias (€/kWh)</label><input id="omC" type="number" step="any"></div><div><label for="omV">OMIE vazio (€/kWh)</label><input id="omV" type="number" step="any"></div></div></div>
 <div id="wOm"><label>OMIE médio (€/kWh), só indexados</label><input id="om" type="number" step="0.001" placeholder="Introduz a estimativa"></div>
-<div id="wSmart" class="hide"><label>Consumo nas horas promocionais (%)</label><input id="smart" type="number" min="0" max="70" step="any" placeholder="0 a 70"></div>
 <div><label>Nome do cliente (para o PDF)</label><input id="nome" type="text" autocomplete="off"></div>
 <div><label>NIF</label><input id="nif" type="text" inputmode="numeric" maxlength="9" autocomplete="off"></div>
 <div><label id="lcpe">CPE</label><input id="cpe" type="text" autocomplete="off" placeholder="PT 0002 …"></div>
@@ -72,6 +71,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px
 </main>
 <script>
 const P=[1.15,2.3,3.45,4.6,5.75,6.9,10.35,13.8,17.25,20.7,27.6,34.5,41.4];
+const SMART_EXCLUSIVE_PERCENT=70,SMART_REMAINING_PERCENT=100-SMART_EXCLUSIVE_PERCENT;
 const $=i=>document.getElementById(i),eur=x=>x.toLocaleString('pt-PT',{minimumFractionDigits:2,maximumFractionDigits:2})+' €';
 $('pot').innerHTML=P.map((p,i)=>`<option value="${i}"${i>=10?' hidden disabled':''}${p==6.9?' selected':''}>${String(p).replace('.',',')}</option>`).join('');
 function taxed(pc,en,sv,o){const g=o.seg[0]=='g',res=o.seg=='lr',d=o.days,k=o.kwh;
@@ -86,11 +86,11 @@ function calc(c,o){
   const g=o.seg[0]==='g', idx=c.type==='index', triIdx=c.type==='triIndex', smart=c.type==='smart';
   if(triIdx&&(!o.tri||!o.omTri.every(Number.isFinite)))return null;
   if(c.type!=='triIndex'&&!g&&o.pi>=10)return null;
-  if((idx&&(o.bi||!o.index||!Number.isFinite(o.om)))||(!idx&&o.index)|| (smart&&(o.bi||!Number.isFinite(o.smart)||o.smart<0||o.smart>.7)))return null;
+  if((idx&&(o.bi||!o.index||!Number.isFinite(o.om)))||(!idx&&o.index)||(smart&&(g||o.bi)))return null;
   const service=o.svc&&c.service!=null, x=idx||triIdx?0:Number(o.fe)+Number(o.ddc)+(service?2:0);
   const rate=k=>c.prices[k]?.[x];
   const fx=rate(g?'term'+o.esc:'p'+o.pi);
-  let en, triRates=null, triCost=null, pfv=0, pv=0, pex=null, pbase=null;
+  let en, triRates=null, triCost=null, pfv=0, pv=0, smartUsage=null;
   if(g)en=rate('energy'+o.esc);
   else if(triIdx){
     const periods=['P','C','V'];
@@ -100,16 +100,23 @@ function calc(c,o){
     en=o.kwh?triCost/o.kwh:0;
   }
   else if(idx)en=o.om*rate('loss')+rate('access')+rate('mfrr')+rate('q');
-  else if(smart){pex=rate('ex');pbase=rate('base');if(pex==null||pbase==null)return null;en=o.smart*pex+(1-o.smart)*pbase;}
+  else if(smart){
+    const exclusive=rate('ex'),remaining=rate('base');
+    if(!Number.isFinite(exclusive)||!Number.isFinite(remaining))return null;
+    const exclusiveKwh=o.kwh*SMART_EXCLUSIVE_PERCENT/100,remainingKwh=o.kwh-exclusiveKwh;
+    smartUsage={exclusive,remaining,exclusiveKwh,remainingKwh};
+    en=(SMART_EXCLUSIVE_PERCENT*exclusive+SMART_REMAINING_PERCENT*remaining)/100;
+  }
   else if(o.bi){pfv=rate('fv');pv=rate('v');if(pfv==null||pv==null)return null;en=(1-o.vz)*pfv+o.vz*pv;}
   else en=rate('s');
   if(!Number.isFinite(fx)||!Number.isFinite(en))return null;
-  let pc=o.days*fx,en2=triCost??(o.biKwh?o.biKwh.fv*pfv+o.biKwh.v*pv:o.tri?((o.tri.p+o.tri.c)*pfv+o.tri.v*pv):o.kwh*en);
+  const smartCost=smartUsage?smartUsage.exclusiveKwh*smartUsage.exclusive+smartUsage.remainingKwh*smartUsage.remaining:null;
+  let pc=o.days*fx,en2=triCost??smartCost??(o.biKwh?o.biKwh.fv*pfv+o.biKwh.v*pv:o.tri?((o.tri.p+o.tri.c)*pfv+o.tri.v*pv):o.kwh*en);
   if(o.ts){pc=Math.max(0,pc-(g?o.days*(o.esc===0?.0156:.0379):o.days*P[o.pi]*.031391));en2=Math.max(0,en2-(g?o.kwh*(o.esc===0?.023525:.019036):o.kwh*.0468));}
   const sv=service?c.service*o.days/30:0,cost=o.tax?taxed(pc,en2,sv,o):pc+en2+sv;
   const ipy=365/o.days,y=cost*ipy, per=c.bonus&&o.bon?Math.min(c.bonus.per, Math.max(0,cost)):0;
   const B=per>0?{a:c.bonus.total,p:per,n:Math.ceil(c.bonus.total/per)}:null,bo=B?Math.min(B.a,B.p*ipy):0,bo2=B?Math.min(B.a-bo,B.p*ipy):0;
-  return {pex,pbase,triRates,c,cost,y1:y-bo,y2:y-bo2,yn:y,bo,bo2,B,bl:B?[{...B,t:g?'gás':'luz'}]:[],pc,en:en2,sv,fxe:fx,ee:en,pfv,pv};
+  return {smartUsage,triRates,c,cost,y1:y-bo,y2:y-bo2,yn:y,bo,bo2,B,bl:B?[{...B,t:g?'gás':'luz'}]:[],pc,en:en2,sv,fxe:fx,ee:en,pfv,pv};
 }
 function run(){const sv0=$('seg').value,dual=sv0[0]=='d',seg=dual?(sv0=='dr'?'lr':'ln'):sv0,g=seg[0]=='g',L=seg[0]=='l';$('wDual').style.display=dual?'grid':'none';$('wSvc2').style.display=dual?'flex':'none';
 $('wPot').classList.toggle('hide',g);$('wTar').classList.toggle('hide',g);$('wEsc').classList.toggle('hide',!(g||dual));
@@ -118,7 +125,7 @@ for(let i=10;i<P.length;i++)$('pot').options[i].hidden=$('pot').options[i].disab
 if(!tri&&+$('pot').value>=10)$('pot').value='9';
 const campaigns=D[seg].filter(disponivel),hasTri=tri&&campaigns.some(c=>c.type==='triIndex'&&Number.isFinite(c.prices['p'+$('pot').value]?.[0]));
 $('wOmTri').classList.toggle('hide',!hasTri);
-$('wOm').classList.toggle('hide',g||bi||!campaigns.some(c=>c.type==='index')||!$('ci').checked);$('wCi').style.display=!g&&!bi&&campaigns.some(c=>c.type==='index')?'flex':'none';$('wSmart').classList.toggle('hide',g||!campaigns.some(c=>c.type==='smart'));$('wTos').classList.toggle('hide',true);$('lcpe').textContent=g?'CUI (ponto de entrega do gás)':'CPE (ponto de entrega da luz)';$('wBi').style.display=bi&&!tri?'grid':'none';$('wTri').style.display=tri?'grid':'none';$('kwh').readOnly=bi;$('wApot').style.display=g?'none':'block';$('wAe').style.display=(!g&&!bi)?'block':'none';$('wAfv').style.display=(bi&&!tri)?'block':'none';$('wAp').style.display=tri?'block':'none';$('wAc').style.display=tri?'block':'none';$('wAv').style.display=bi?'block':'none';$('wAg').style.display=(g||dual)?'contents':'none';
+$('wOm').classList.toggle('hide',g||bi||!campaigns.some(c=>c.type==='index')||!$('ci').checked);$('wCi').style.display=!g&&!bi&&campaigns.some(c=>c.type==='index')?'flex':'none';$('wTos').classList.toggle('hide',true);$('lcpe').textContent=g?'CUI (ponto de entrega do gás)':'CPE (ponto de entrega da luz)';$('wBi').style.display=bi&&!tri?'grid':'none';$('wTri').style.display=tri?'grid':'none';$('kwh').readOnly=bi;$('wApot').style.display=g?'none':'block';$('wAe').style.display=(!g&&!bi)?'block':'none';$('wAfv').style.display=(bi&&!tri)?'block':'none';$('wAp').style.display=tri?'block':'none';$('wAc').style.display=tri?'block':'none';$('wAv').style.display=bi?'block':'none';$('wAg').style.display=(g||dual)?'contents':'none';
 $('svcT').textContent=g?'Serviço de gás (se previsto na ficha)':'Serviço de proteção (se previsto na ficha)';
 const hasTs=seg=='lr'||seg=='gr';$('wTs').style.display=hasTs?'flex':'none';const v=$('bva').valueAsNumber,fv=$('bfv').valueAsNumber,biTotal=Number.isFinite(v+fv)&&v>=0&&fv>=0?+(v+fv).toPrecision(15):null;
 if(bi&&!tri)$('kwh').value=biTotal??'';
@@ -128,7 +135,7 @@ const status=$('catalogStatus');status.textContent=CATSTATE==='error'?'Não foi 
 $('out').textContent='';if(CATSTATE!=='ready')return;
 const required=['days',...(tri?['tpo','tch','tva']:bi?['bva','bfv']:['kwh'])];
 if(required.some(id=>!Number.isFinite($(id).valueAsNumber)||$(id).validity.rangeUnderflow||$(id).validity.rangeOverflow)){$('out').textContent='Preenche os dias e o consumo de todos os períodos aplicáveis (0 quando não houver consumo).';return;}
-const tsOn=hasTs&&$('ts').checked,tsOk=tsOn&&(seg=='lr'?P[+$('pot').value]<=6.9:+$('esc').value<=1),tsMsg=tsOn&&!tsOk?(seg=='lr'?'Tarifa social: só se aplica até 6,9 kVA. Com esta potência perdes o benefício, por isso não foi aplicada.':'Tarifa social de gás: só se aplica aos escalões 1 e 2, por isso não foi aplicada.'):(tsOk?'Tarifa social aplicada (desconto na tarifa de acesso às redes, igual em todas as campanhas).':'');const o={seg,ts:tsOk,tax:$('tx').value=='1',tos:+$('tos').value||0,kwh:+$('kwh').value||0,days:+$('days').value||30,pi:+$('pot').value,bi,vz:0,esc:+$('esc').value,om:$('om').valueAsNumber,omTri:['omP','omC','omV'].map(id=>$(id).valueAsNumber),index:!g&&$('wCi').style.display!=='none'&&$('ci').checked,smart:$('smart').valueAsNumber/100,fe:$('fe').checked,ddc:$('ddc').checked,svc:$('svc').checked,bon:$('bon').checked};
+const tsOn=hasTs&&$('ts').checked,tsOk=tsOn&&(seg=='lr'?P[+$('pot').value]<=6.9:+$('esc').value<=1),tsMsg=tsOn&&!tsOk?(seg=='lr'?'Tarifa social: só se aplica até 6,9 kVA. Com esta potência perdes o benefício, por isso não foi aplicada.':'Tarifa social de gás: só se aplica aos escalões 1 e 2, por isso não foi aplicada.'):(tsOk?'Tarifa social aplicada (desconto na tarifa de acesso às redes, igual em todas as campanhas).':'');const o={seg,ts:tsOk,tax:$('tx').value=='1',tos:+$('tos').value||0,kwh:+$('kwh').value||0,days:+$('days').value||30,pi:+$('pot').value,bi,vz:0,esc:+$('esc').value,om:$('om').valueAsNumber,omTri:['omP','omC','omV'].map(id=>$(id).valueAsNumber),index:!g&&$('wCi').style.display!=='none'&&$('ci').checked,fe:$('fe').checked,ddc:$('ddc').checked,svc:$('svc').checked,bon:$('bon').checked};
 if(tri){const tp=+$('tpo').value||0,tc=+$('tch').value||0,tv=+$('tva').value||0,tt=tp+tc+tv;o.kwh=tt;o.vz=tt>0?tv/tt:0;o.tri={p:tp,c:tc,v:tv};$('kwh').value=tt}
 else if(bi){o.kwh=biTotal;o.vz=o.kwh>0?v/o.kwh:0;o.biKwh={v,fv}}
 let cur=+($('tx').value=='1'?$('cur2'):$('cur')).value||0,cy=cur*365/o.days;const curL=cur;let gasR=null,oG=null,gcur=0;
@@ -148,7 +155,7 @@ const vs=all.map(c=>c.val).filter(Boolean).sort();if(vs.length)add('Campanhas v�
 rs.forEach(r=>(r.bl||[]).forEach(b=>add('Bónus ('+(b.t=='gás'&&dual?gasR.c.n:r.c.n)+'): '+eur(b.p)+' por fatura durante '+b.n+' faturas ('+eur(b.a)+' no total).')));
 const fi=all.filter(c=>c.f&&!/sem fidel|ver ficha/i.test(c.f));if(fi.length)add('Fidelização: '+fi.map(c=>c.n+' – '+c.f).join('; ')+'.');
 if(cs.some(c=>c.type==='index'))add('Plano indexado: preço de energia estimado com um OMIE médio de '+String(o.om).replace('.',',')+' €/kWh; o valor real varia todos os meses.');
-if(cs.some(c=>c.type==='smart'))add('Poupança Inteligente: estimativa com '+(o.smart*100).toLocaleString('pt-PT')+'% nas 8 horas de maior consumo (máximo de 70%).');
+if(cs.some(c=>c.type==='smart'))add('Poupança Inteligente: estimativa com '+SMART_EXCLUSIVE_PERCENT+'% do consumo ao preço exclusivo e '+SMART_REMAINING_PERCENT+'% ao preço restante. Na fatura real, o preço exclusivo aplica-se às 8 horas de maior consumo diário, até ao limite de '+SMART_EXCLUSIVE_PERCENT+'%.');
 if(cs.some(c=>c.type==='triIndex'))add('Plano tri-horário indexado: estimativa com OMIE de ponta, cheias e vazio de '+o.omTri.map(v=>v.toLocaleString('pt-PT',{maximumFractionDigits:6})).join(' / ')+' €/kWh. O preço real varia com o mercado.');
 if(o.tri&&cs.some(c=>c.type==='fixed'))add('Para comparar com campanhas bi-horárias, fora de vazio = ponta + cheias.');
 if(!g&&o.ts)add('Tarifa social (luz): desconto de 0,0468 €/kWh e 0,0314 €/kVA por dia (ERSE).');
@@ -196,7 +203,7 @@ const block=(title,r,oo,tot,cutot,cur)=>{head(title);const gg=oo.seg[0]=='g',S={
 const it=(lab,q,qs,pn,pa)=>{const vn=q*pn,va=pa>0?q*pa:null;S.n+=vn;if(va==null)S.ok=false;else S.c+=va;line(lab,qs,f4(pn),pa>0?f4(pa):'-',vn,va)};
 it(gg?'Termo fixo (€/dia)':'Potência (€/dia)',oo.days,oo.days+' dias',r.fxe,cur.pot);
 if(gg)it('Energia (€/kWh)',oo.kwh,k2(oo.kwh),r.ee,cur.e);
-else if(r.pex!=null){const pa=(!oo.bi&&!oo.tri)?cur.e:0;it('Horas promocionais',oo.kwh*oo.smart,k2(oo.kwh*oo.smart),r.pex,pa);it('Outras horas',oo.kwh*(1-oo.smart),k2(oo.kwh*(1-oo.smart)),r.pbase,pa)}
+else if(r.smartUsage){const {exclusive,remaining,exclusiveKwh,remainingKwh}=r.smartUsage;it('Preço exclusivo ('+SMART_EXCLUSIVE_PERCENT+'%)',exclusiveKwh,k2(exclusiveKwh),exclusive,cur.e);it('Preço restante ('+SMART_REMAINING_PERCENT+'%)',remainingKwh,k2(remainingKwh),remaining,cur.e)}
 else if(oo.tri){it('Ponta',oo.tri.p,k2(oo.tri.p),r.triRates?.[0]??r.pfv,cur.p);it('Cheias',oo.tri.c,k2(oo.tri.c),r.triRates?.[1]??r.pfv,cur.c);it('Vazio',oo.tri.v,k2(oo.tri.v),r.triRates?.[2]??r.pv,cur.v)}
 else if(oo.biKwh){const {v,fv}=oo.biKwh,qty=x=>String(x).replace('.',',')+' kWh';it('Fora de vazio',fv,qty(fv),r.pfv,cur.fv);it('Vazio',v,qty(v),r.pv,cur.v)}
 else it('Energia (€/kWh)',oo.kwh,k2(oo.kwh),r.ee,cur.e);
