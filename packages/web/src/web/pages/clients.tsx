@@ -17,6 +17,7 @@ import { importBatchId } from "../../api/shared/client-import";
 export default function ClientsPage() {
   const me = useMe();
   const isAdmin = me.role === "admin";
+  const showOwner = me.role !== "comercial";
   const { toast, confirm } = useFeedback();
   const [searchInput, setSearchInput] = useState("");
   const [params, setParams] = useSearchParams();
@@ -156,7 +157,7 @@ export default function ClientsPage() {
     <>
       <PageHeader
         title="Clientes"
-        subtitle={isAdmin ? "Todos os clientes de eletricidade, gás e solar." : me.role === "call_center" ? "Edite os clientes que lhe estão atribuídos. As restantes fichas que criou são só de leitura." : "Os clientes que lhe estão atribuídos."}
+        subtitle={isAdmin ? "Todos os clientes de eletricidade, gás e solar." : me.role === "call_center" ? "Consulte e edite as fichas de todos os clientes." : "Os clientes que lhe estão atribuídos."}
         actions={
           <Button onClick={() => setOpenId(0)}>
             <Plus /> Novo cliente
@@ -305,7 +306,7 @@ export default function ClientsPage() {
                   <th className="px-4 py-3">Contactos</th>
                   <th className="px-4 py-3">Serviços</th>
                   <th className="px-4 py-3">Estado</th>
-                  {isAdmin && <th className="px-4 py-3">Responsável</th>}
+                  {showOwner && <th className="px-4 py-3">Responsável</th>}
                 </tr>
               </thead>
               <tbody className={cn("divide-y divide-border", list.isPlaceholderData && "opacity-60")}>
@@ -352,22 +353,24 @@ export default function ClientsPage() {
                     <td className="px-4 py-3">
                       <StatusBadge status={c.status} />
                     </td>
-                    {isAdmin && (
+                    {showOwner && (
                       <td className="px-4 py-3" aria-label="Responsável">
                         <div className="flex items-center justify-between gap-2">
                           <span className={cn("text-sm", !c.ownerName && "italic text-muted-foreground")}>
                             {c.ownerName ?? "Sem responsável"}
                           </span>
-                          <button
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              void remove(c);
-                            }}
-                            disabled={busy || stale}
-                            className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-red-600 hover:bg-red-500/10"
-                          >
-                            <Trash2 className="size-3.5" /> Apagar
-                          </button>
+                          {isAdmin && (
+                            <button
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void remove(c);
+                              }}
+                              disabled={busy || stale}
+                              className="inline-flex h-7 items-center gap-1 rounded-md px-2 text-xs font-semibold text-red-600 hover:bg-red-500/10"
+                            >
+                              <Trash2 className="size-3.5" /> Apagar
+                            </button>
+                          )}
                         </div>
                       </td>
                     )}

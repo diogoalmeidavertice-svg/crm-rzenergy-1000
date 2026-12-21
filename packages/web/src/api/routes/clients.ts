@@ -33,17 +33,17 @@ export function clientOwnerScope(user: SessionUser) {
   return user.role === "admin" ? undefined : eq(T.clients.ownerId, user.id);
 }
 
-export function clientScope(user: SessionUser) {
-  const owner = clientOwnerScope(user);
-  return user.role === "call_center" ? or(owner, eq(T.clients.createdById, user.id)) : owner;
+// Scope for client records, not for reports, attachments or proposals.
+function clientScope(user: SessionUser) {
+  return user.role === "call_center" ? undefined : clientOwnerScope(user);
 }
 
 /** Garante que o utilizador pode aceder ao cliente; devolve-o. */
 export async function getAccessibleClient(user: SessionUser, id: number, { ownedOnly = false } = {}) {
   const [c] = await db.select().from(T.clients).where(eq(T.clients.id, id));
   if (!c) throw new ORPCError("NOT_FOUND", { message: "Cliente não encontrado." });
-  const canReadAsCreator = !ownedOnly && user.role === "call_center" && c.createdById === user.id;
-  if (user.role !== "admin" && c.ownerId !== user.id && !canReadAsCreator)
+  const canAccessAll = user.role === "admin" || (!ownedOnly && user.role === "call_center");
+  if (!canAccessAll && c.ownerId !== user.id)
     throw new ORPCError("FORBIDDEN", { message: "Sem acesso a este cliente." });
   return c;
 }
@@ -123,7 +123,7 @@ export const clients = {
         items: rows.map((r) => ({
           ...r,
           services: parseServices(r.services),
-          ownerName: context.user.role === "admin" ? r.ownerName : null,
+          ownerName: context.user.role === "comercial" ? null : r.ownerName,
         })),
         total,
         page,
@@ -139,8 +139,6 @@ export const clients = {
       ownerId: T.clients.ownerId,
       status: T.clients.status,
     };
-    if (context.user.role === "admin")
-      return db.select(cols).from(T.clients).orderBy(asc(T.clients.name));
     return db
       .select(cols)
       .from(T.clients)
@@ -180,17 +178,14 @@ export const clients = {
   update: authed
     .input(clientInput.extend({ id: z.number().int() }))
     .handler(async ({ input, context }) => {
-      const existing = await getAccessibleClient(context.user, input.id, { ownedOnly: true });
-      let ownerId = existing.ownerId;
-      if (context.user.role === "admin" && input.ownerId !== undefined) {
-        ownerId = input.ownerId;
-        if (ownerId) await assertUser(ownerId);
-      }
-      const { id, ...data } = input;
+      const { id, ownerId, ...data } = input;
+      await getAccessibleClient(context.user, id);
+      const assignment = context.user.role === "admin" && ownerId !== undefined ? { ownerId } : {};
+      if (assignment.ownerId) await assertUser(assignment.ownerId);
       const [updated] = await db
         .update(T.clients)
-        .set({ ...data, services: serialize(data.services), ownerId, updatedAt: new Date() })
-        .where(and(eq(T.clients.id, id), clientOwnerScope(context.user)))
+        .set({ ...data, ...assignment, services: serialize(data.services), updatedAt: new Date() })
+        .where(and(eq(T.clients.id, id), clientScope(context.user)))
         .returning({ id: T.clients.id });
       if (!updated) throw new ORPCError("FORBIDDEN", { message: "Sem acesso a este cliente." });
       return { ok: true };

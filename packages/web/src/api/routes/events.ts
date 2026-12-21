@@ -1,21 +1,23 @@
 import { ORPCError } from "@orpc/server";
-import { and, asc, eq, gte, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, lte, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
 import { authed, withoutCallCenter } from "../middleware/auth";
 import type { SessionUser } from "../lib/session";
 import { contactAppointment, contactEventValues } from "../lib/contact-appointment";
-import { clientScope, getAccessibleClient } from "./clients";
+import { getAccessibleClient } from "./clients";
 
 const dateRe = /^\d{4}-\d{2}-\d{2}$/;
 const timeRe = /^(\d{2}:\d{2})?$/;
+
+const linkedClient = z.number().int().nullable();
 
 const eventInput = z.object({
   title: z.string().trim().min(1, "Indique o título.").max(200),
   date: z.string().regex(dateRe, "Data inválida."),
   time: z.string().regex(timeRe, "Hora inválida.").default(""),
-  clientId: z.number().int().nullable().default(null),
+  clientId: linkedClient.default(null),
   ownerId: z.number().int().optional(),
   notes: z.string().max(5000).default(""),
 });
@@ -37,16 +39,6 @@ const selectEvent = {
   notes: T.events.notes,
 };
 
-function eventColumns(user: SessionUser) {
-  if (user.role !== "call_center") return selectEvent;
-  const access = clientScope(user);
-  return {
-    ...selectEvent,
-    clientId: sql<number | null>`case when ${access} then ${T.events.clientId} end`,
-    clientName: sql<string | null>`case when ${access} then ${T.clients.name} end`,
-  };
-}
-
 async function resolveOwner(user: SessionUser, ownerId?: number) {
   if (user.role === "comercial") return user.id;
   const id = ownerId ?? user.id;
@@ -55,10 +47,10 @@ async function resolveOwner(user: SessionUser, ownerId?: number) {
   return id;
 }
 
-async function getAccessibleEvent(user: SessionUser, id: number) {
+async function getAccessibleEvent(user: SessionUser, id: number, { allowCallCenter = false } = {}) {
   const [e] = await db.select().from(T.events).where(eq(T.events.id, id));
   if (!e) throw new ORPCError("NOT_FOUND", { message: "Evento não encontrado." });
-  if (user.role !== "admin" && e.ownerId !== user.id)
+  if (user.role !== "admin" && e.ownerId !== user.id && !(allowCallCenter && user.role === "call_center"))
     throw new ORPCError("FORBIDDEN", { message: "Sem acesso a este evento." });
   return e;
 }
@@ -82,7 +74,7 @@ export const events = {
       const s = scope(context.user, input.ownerId);
       if (s) conds.push(s);
       return db
-        .select(eventColumns(context.user))
+        .select(selectEvent)
         .from(T.events)
         .leftJoin(T.clients, eq(T.clients.id, T.events.clientId))
         .leftJoin(T.users, eq(T.users.id, T.events.ownerId))
@@ -102,7 +94,7 @@ export const events = {
       const s = scope(context.user, input.ownerId);
       if (s) conds.push(s);
       return db
-        .select(eventColumns(context.user))
+        .select(selectEvent)
         .from(T.events)
         .leftJoin(T.clients, eq(T.clients.id, T.events.clientId))
         .leftJoin(T.users, eq(T.users.id, T.events.ownerId))
@@ -129,17 +121,22 @@ export const events = {
       return event!;
     }),
 
-  update: withoutCallCenter
-    .input(eventInput.extend({ id: z.number().int() }))
+  update: authed
+    .input(eventInput.extend({ id: z.number().int(), clientId: linkedClient.optional() }))
     .handler(async ({ input, context }) => {
-      const existing = await getAccessibleEvent(context.user, input.id);
-      const ownerId = await resolveOwner(context.user, input.ownerId ?? existing.ownerId);
-      await checkClient(context.user, input.clientId);
-      const { id, ...data } = input;
-      await db
+      const { id, ownerId, clientId, ...data } = input;
+      const user = context.user;
+      await getAccessibleEvent(user, id, { allowCallCenter: true });
+      const assignment = user.role === "admin" && ownerId !== undefined
+        ? { ownerId: await resolveOwner(user, ownerId) }
+        : {};
+      if (clientId !== undefined) await checkClient(user, clientId);
+      const [updated] = await db
         .update(T.events)
-        .set({ ...data, ownerId })
-        .where(eq(T.events.id, id));
+        .set({ ...data, ...assignment, clientId })
+        .where(and(eq(T.events.id, id), scope(user)))
+        .returning({ id: T.events.id });
+      if (!updated) throw new ORPCError("FORBIDDEN", { message: "Sem acesso a este evento." });
       return { ok: true };
     }),
 

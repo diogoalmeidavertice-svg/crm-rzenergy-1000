@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-test("CRM integration: named imports, shared templates, internal chat and energy campaigns", async () => {
+test("CRM integration: named imports, Call Center permissions, shared templates, internal chat and energy campaigns", async () => {
   const dir = await mkdtemp(join(tmpdir(), "rz-quantity-"));
   const path = join(dir, "test.sqlite");
   const sqlite = new Database(path);
@@ -22,8 +22,10 @@ test("CRM integration: named imports, shared templates, internal chat and energy
         email TEXT DEFAULT '', address TEXT DEFAULT '', cpe TEXT DEFAULT '', cui TEXT DEFAULT '', potencia TEXT DEFAULT '',
         escalao TEXT DEFAULT '', services TEXT DEFAULT '', consumption TEXT DEFAULT '', status TEXT DEFAULT 'em_espera',
         owner_id INTEGER, created_by_id INTEGER, notes TEXT DEFAULT '', created_at INTEGER, updated_at INTEGER);
-      CREATE TABLE reports (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL);
-      CREATE TABLE events (id INTEGER PRIMARY KEY, client_id INTEGER, owner_id INTEGER);
+      CREATE TABLE reports (id INTEGER PRIMARY KEY, client_id INTEGER NOT NULL, author_id INTEGER,
+        author_name TEXT DEFAULT 'Teste', status TEXT DEFAULT 'em_espera', text TEXT DEFAULT 'Histórico privado', created_at INTEGER DEFAULT 0);
+      CREATE TABLE events (id INTEGER PRIMARY KEY, client_id INTEGER, owner_id INTEGER,
+        title TEXT DEFAULT '', date TEXT DEFAULT '', time TEXT DEFAULT '', notes TEXT DEFAULT '', created_at INTEGER DEFAULT 0);
     `);
     sqlite.exec(await Bun.file(new URL("../migrations/001-client-pdfs.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/004-client-import-batches.sql", import.meta.url)).text());
@@ -201,6 +203,50 @@ test("CRM integration: named imports, shared templates, internal chat and energy
       expect(r.status).toBe(200);
       return (await r.json()).json;
     };
+    const { id: otherClientId } = await resultOf(request("clients/create", { name: "Ficha de outra equipa", ownerId: 2 }));
+    const { id: otherEventId } = await resultOf(request("events/create", {
+      title: "Contacto de outra equipa", date: "2026-12-21", clientId: otherClientId, ownerId: 2,
+    }));
+    sqlite.query("INSERT INTO reports (client_id, author_id) VALUES (?, 2)").run(otherClientId);
+    const editClient = { id: otherClientId, name: "Ficha revista", phone: "910000000", ownerId: 4 };
+    const editEvent = { id: otherEventId, title: "Contacto remarcado", date: "2026-12-22", time: "14:30", notes: "Confirmado", ownerId: 4 };
+    const range = { from: "2026-12-01", to: "2026-12-31", ownerId: 2 };
+    for (const [path, input] of [
+      ["clients/list", { search: "Ficha de outra equipa" }], ["clients/options", undefined], ["clients/get", { id: otherClientId }],
+      ["clients/update", editClient], ["events/list", range], ["events/upcoming", { today: range.from }], ["events/update", editEvent],
+    ] as const) expect((await request(path, input, "")).status).toBe(401);
+    expect((await resultOf(request("clients/list", { search: "Ficha de outra equipa" }, call))).items)
+      .toEqual([expect.objectContaining({ id: otherClientId, ownerId: 2, ownerName: "Admin B" })]);
+    expect(await resultOf(request("clients/options", undefined, call)))
+      .toContainEqual(expect.objectContaining({ id: otherClientId }));
+    expect(await resultOf(request("clients/get", { id: otherClientId }, call)))
+      .toMatchObject({ ownerId: 2, createdById: 1, reports: [] });
+    expect((await request("clients/get", { id: otherClientId }, sales)).status).toBe(403);
+    expect((await request("clients/update", editClient, sales)).status).toBe(403);
+    await resultOf(request("clients/update", editClient, call));
+    expect(await resultOf(request("clients/get", { id: otherClientId }, call)))
+      .toMatchObject({ name: "Ficha revista", phone: "910000000", ownerId: 2, reports: [] });
+    expect(await resultOf(request("events/list", range, call))).toEqual([
+      expect.objectContaining({ id: otherEventId, ownerId: 2, clientId: otherClientId, clientName: "Ficha revista" }),
+    ]);
+    expect((await request("events/update", editEvent, sales)).status).toBe(403);
+    await resultOf(request("events/update", { ...editEvent, clientId: otherClientId }, call));
+    await resultOf(request("events/update", editEvent, call)); // Omitting clientId must not unlink the client.
+    expect(await resultOf(request("events/upcoming", { today: range.from }, call))).toEqual([
+      expect.objectContaining({ ...editEvent, ownerId: 2, clientId: otherClientId }),
+    ]);
+    await resultOf(request("events/update", { ...editEvent, clientId: null }, call));
+    expect(await resultOf(request("events/list", range, call))).toEqual([expect.objectContaining({ id: otherEventId, clientId: null })]);
+    for (const [path, input] of [
+      ["clients/delete", { id: otherClientId }], ["clients/deleteSelected", { ids: [otherClientId] }], ["clients/assign", { ids: [otherClientId], ownerId: 4 }],
+      ["clients/list", { importBatchId: first.batch.id }], ["events/delete", { id: otherEventId }],
+      ["reports/create", { clientId: otherClientId, status: "em_espera", text: "Teste" }],
+      ["events/scheduleContact", { clientId: otherClientId, date: editEvent.date, time: editEvent.time }],
+      ["clientSimulations/list", { clientId: otherClientId }], ["proposals/create", { clientId: otherClientId, attemptId: crypto.randomUUID() }],
+    ] as const) expect((await request(path, input, call)).status).toBe(403);
+    expect(await resultOf(request("reports/list", {}, call))).toEqual([]);
+    expect((await request("clientAttachments/list", { clientId: freshId }, call)).status).toBe(403);
+
     const templates = (action: string, input: object, token = admin) => request(`scriptTemplates/${action}`, input, token);
     const guiao = { kind: "script", heading: "Primeiro contacto", body: "Bom dia!\n\nComo posso ajudar?" };
     const email = { kind: "email", emailTitle: "Informação", heading: "Envio de informação", body: "Olá,\n\nSegue a informação pedida.\nCumprimentos" };

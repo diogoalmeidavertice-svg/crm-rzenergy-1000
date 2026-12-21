@@ -64,7 +64,6 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
   const isNew = clientId === 0;
   const isCallCenter = me.role === "call_center";
   const detail = useClient(clientId && clientId > 0 ? clientId : null);
-  const readOnly = isCallCenter && !isNew && detail.data?.ownerId !== me.id;
   const canAssign = isAdmin || (isCallCenter && isNew);
   const users = useUserOptions();
   const create = useCreateClient();
@@ -111,7 +110,6 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (readOnly) return;
     setError(null);
     if (isCallCenter && isNew && !form.ownerId) return setError("Escolha um responsável para o cliente.");
     if (!form.name.trim()) return setError("O nome / empresa é obrigatório.");
@@ -132,7 +130,7 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
   const busy = create.isPending || update.isPending;
 
   return (
-    <Modal open={open} onClose={onClose} title={isNew ? "Novo cliente" : readOnly ? "Ficha de cliente · Só leitura" : "Ficha de cliente"} size="lg">
+    <Modal open={open} onClose={onClose} title={isNew ? "Novo cliente" : "Ficha de cliente"} size="lg">
       {loading ? (
         detail.isError ? (
           <p className="py-10 text-center text-sm text-red-600">{errorMessage(detail.error)}</p>
@@ -144,7 +142,7 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
       ) : (
         <>
           <form onSubmit={save}>
-            <fieldset disabled={readOnly} className="min-w-0 space-y-4">
+            <fieldset className="min-w-0 space-y-4">
             <div>
               <label className="label" htmlFor="client-form-f1">Nome / Empresa *</label>
               <input aria-label="Nome / Empresa" id="client-form-f1" className="field" value={form.name} onChange={(e) => set("name", e.target.value)} />
@@ -254,12 +252,12 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
             </fieldset>
             <div className="mt-4 flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={onClose}>
-                {readOnly ? "Fechar ficha" : "Cancelar"}
+                Cancelar
               </Button>
-              {!readOnly && <Button type="submit" disabled={busy}>
+              <Button type="submit" disabled={busy}>
                 {busy && <Spinner />}
                 {isNew ? "Criar cliente" : "Guardar alterações"}
-              </Button>}
+              </Button>
             </div>
           </form>
 
@@ -288,7 +286,7 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
             <ProposalAction key={`external-proposal-${clientId}`} clientId={clientId} />
           )}
 
-          {!isNew && !readOnly && (
+          {!isNew && (isAdmin || detail.data?.ownerId === me.id) && (
             <div className="mt-6 border-t border-border pt-5">
               <h3 className="mb-3 flex items-center gap-2 font-bold">
                 <History className="size-4 text-primary" /> Reports deste cliente

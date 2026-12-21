@@ -29,7 +29,7 @@ Os três perfis podem enviar pedidos para um CRM externo apenas a partir de fich
 
 ### Perfil Call Center
 
-O Admin pode criar contas Call Center em **Utilizadores**. Este perfil consulta todos os calendários e pode criar eventos para qualquer utilizador. Em **Clientes**, cria fichas e escolhe o responsável, podendo atribuí-las a si próprio. Pode editar as fichas que lhe estão atribuídas, mesmo que tenham sido criadas por outra pessoa. As fichas que criou mas já não lhe estão atribuídas ficam em modo de leitura. Na aba **Report**, pode registar contactos, atualizar o estado e consultar o histórico apenas dos clientes que lhe estão atribuídos. Não pode editar ou apagar eventos, apagar clientes, reatribuir fichas existentes ou gerir utilizadores.
+O Admin pode criar contas Call Center em **Utilizadores**. Este perfil consulta todos os calendários, pode criar eventos para qualquer utilizador e editar eventos existentes de qualquer responsável. Em **Clientes**, pode editar todas as fichas e, ao criar uma, escolhe o responsável, podendo atribuí-la a si próprio. Na aba **Report**, pode registar contactos, atualizar o estado e consultar o histórico apenas dos clientes que lhe estão atribuídos. Não pode apagar eventos ou clientes, reatribuir eventos ou fichas existentes, nem gerir utilizadores.
 
 Ao atualizar uma instalação existente, corra `bun run db:push` antes de disponibilizar a nova versão. A atualização acrescenta o campo de autor da ficha; não atribui retroativamente autores a clientes anteriores.
 

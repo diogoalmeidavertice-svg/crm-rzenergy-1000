@@ -30,7 +30,7 @@ export function EventFormModal({
 }) {
   const me = useMe();
   const teamCalendar = me.role !== "comercial";
-  const readOnly = me.role === "call_center" && !!draft?.id;
+  const canDelete = me.role !== "call_center";
   const { toast, confirm } = useFeedback();
   const [form, setForm] = useState<EventDraft | null>(draft);
   const [error, setError] = useState<string | null>(null);
@@ -47,6 +47,7 @@ export function EventFormModal({
 
   if (!form) return <Modal open={false} onClose={onClose} title="">{null}</Modal>;
   const set = <K extends keyof EventDraft>(k: K, v: EventDraft[K]) => setForm((f) => (f ? { ...f, [k]: v } : f));
+  const canAssign = teamCalendar && (!form.id || me.role === "admin");
   const busy = create.isPending || update.isPending || del.isPending;
 
   const clientList = (clients.data ?? []).filter(
@@ -55,7 +56,6 @@ export function EventFormModal({
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (readOnly) return;
     setError(null);
     if (!form.title.trim()) return setError("Indique o título.");
     if (!form.date) return setError("Indique a data.");
@@ -65,7 +65,7 @@ export function EventFormModal({
       time: form.time,
       clientId: form.clientId,
       notes: form.notes,
-      ...(teamCalendar ? { ownerId: form.ownerId } : {}),
+      ...(canAssign ? { ownerId: form.ownerId } : {}),
     };
     try {
       if (form.id) await update.mutateAsync({ id: form.id, ...payload });
@@ -78,7 +78,7 @@ export function EventFormModal({
   };
 
   const remove = async () => {
-    if (!form.id || readOnly) return;
+    if (!form.id || !canDelete) return;
     const ok = await confirm({
       title: "Apagar evento",
       message: (
@@ -101,10 +101,10 @@ export function EventFormModal({
   };
 
   return (
-    <Modal open onClose={onClose} title={form.id ? (readOnly ? "Evento · Só leitura" : "Editar evento") : "Novo evento"}>
+    <Modal open onClose={onClose} title={form.id ? "Editar evento" : "Novo evento"}>
       {form.date && <p className="-mt-1 mb-4 text-sm capitalize text-muted-foreground">{formatLongDate(form.date)}</p>}
       <form onSubmit={save}>
-        <fieldset disabled={readOnly} className="min-w-0 space-y-4">
+        <fieldset className="min-w-0 space-y-4">
         <div>
           <label className="label" htmlFor="event-form-f1">Título *</label>
           <input aria-label="Título" id="event-form-f1" className="field" value={form.title} onChange={(e) => set("title", e.target.value)} placeholder="Ex.: Reunião de proposta" />
@@ -125,6 +125,7 @@ export function EventFormModal({
             <select aria-label="Responsável" id="event-form-f4"
               className="field"
               value={form.ownerId}
+              disabled={!canAssign}
               onChange={(e) => {
                 const ownerId = Number(e.target.value);
                 setForm((f) => {
@@ -169,19 +170,19 @@ export function EventFormModal({
         )}
         </fieldset>
         <div className="mt-4 flex items-center gap-2 pt-1">
-          {form.id && !readOnly && (
+          {form.id && canDelete && (
             <Button type="button" variant="ghost" className="text-red-600 hover:bg-red-500/10 hover:text-red-600" onClick={remove} disabled={busy}>
               <Trash2 /> Apagar
             </Button>
           )}
           <div className="ml-auto flex gap-2">
             <Button type="button" variant="outline" onClick={onClose}>
-              {readOnly ? "Fechar evento" : "Cancelar"}
+              Cancelar
             </Button>
-            {!readOnly && <Button type="submit" disabled={busy}>
+            <Button type="submit" disabled={busy}>
               {(create.isPending || update.isPending) && <Spinner />}
               Guardar
-            </Button>}
+            </Button>
           </div>
         </div>
       </form>
