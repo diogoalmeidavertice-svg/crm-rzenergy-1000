@@ -106,6 +106,7 @@ button.go{background:var(--g);border-color:var(--g);color:#fff}
 <div id="pdf-status" class="note" role="status"></div>
 <div class="btns">
   <button class="go" id="pdf">Descarregar PDF</button>
+  <button class="go" id="save-proposal" hidden>Guardar Proposta</button>
   <button id="clr">Limpar tudo</button>
 </div>
 <div class="note">Todos os valores são sem IVA, sem taxas e sem impostos.</div>
@@ -373,11 +374,13 @@ function montarPdf(d, jsPDF){
 
   return doc;
 }
-$('pdf').addEventListener('click',function(){
+async function exportPdf(action){
   const status=document.getElementById('pdf-status');status.textContent='';
-  try { montarPdf(calc(),window.jspdf.jsPDF).save('comparacao-bte-mt.pdf'); }
+  try { await deliverSimulationPdf(montarPdf(calc(),window.jspdf.jsPDF),'comparacao-bte-mt.pdf',action); }
   catch { status.textContent='Não foi possível gerar o PDF.'; }
-});
+}
+$('pdf').addEventListener('click', () => exportPdf('download'));
+$('save-proposal').addEventListener('click', () => exportPdf('save'));
 render();
 })();
 

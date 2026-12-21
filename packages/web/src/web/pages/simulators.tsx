@@ -1,10 +1,28 @@
 import { useEffect, useRef, useState } from "react";
+import { useSearch } from "wouter";
 import { Calculator, RefreshCw } from "lucide-react";
 import { useTheme } from "../components/theme";
 import { useCatalog } from "../queries/campaigns";
+import { useClient } from "../queries/clients";
+import { useMe } from "../components/me";
+import { saveClientSimulation } from "../queries/client-simulations";
+import { errorMessage } from "../lib/api";
+import proposalBridge from "../simulators/proposal-bridge.js?raw";
+
+interface Customer {
+  id: number;
+  name: string;
+  nif: string;
+  address: string;
+  cpe: string;
+  cui: string;
+  power: string;
+  gasBand: string;
+}
+const maxPdfSize = 2 * 1024 * 1024;
 
 const escapeScript = (js: string) => js.replace(/<\/script/gi, "<\\/script");
-const buildDocument = async (medem: boolean) => {
+const buildDocument = async (medem: boolean, linked: boolean) => {
   const [template, pdf, table] = await Promise.all([
     medem ? import("../simulators/medem.html?raw") : import("../simulators/res-neg.html?raw"),
     import("jspdf/dist/jspdf.umd.min.js?raw"),
@@ -15,13 +33,17 @@ const buildDocument = async (medem: boolean) => {
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; base-uri 'none'; form-action 'none'">
     <meta name="referrer" content="no-referrer">
     <script>${escapeScript(pdf.default)}</script>${table ? `<script>${escapeScript(table.default)}</script>` : ""}`)
-    .replace(/<\/body>/i, `<script>${resize}</script></body>`);
+    .replace(/<\/body>/i, () => `<script>${escapeScript(proposalBridge)}
+const deliverSimulationPdf = bindSimulationProposal({ medem: ${medem}, linked: ${linked} });
+${resize}</script></body>`);
 };
 
-function Frame({ medem, visible }: { medem: boolean; visible: boolean }) {
+function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean; customer?: Customer }) {
   const title = medem ? "Simulador Medem" : "Simulador RES/NEG";
   const { theme } = useTheme();
   const frame = useRef<HTMLIFrameElement>(null);
+  const pending = useRef(false);
+  const linked = !!customer;
   const [source, setSource] = useState("");
   const [failure, setFailure] = useState(false);
   const [height, setHeight] = useState(800);
@@ -30,20 +52,53 @@ function Frame({ medem, visible }: { medem: boolean; visible: boolean }) {
   const status = catalog.isError ? "error" : catalog.isPending ? "loading" : "ready";
   useEffect(() => {
     let live = true;
-    buildDocument(medem).then(s => { if (live) setSource(s); }, () => { if (live) setFailure(true); });
+    buildDocument(medem, linked).then(s => { if (live) setSource(s); }, () => { if (live) setFailure(true); });
     return () => { live = false; };
-  }, [medem]);
+  }, [medem, linked]);
   useEffect(() => {
-    frame.current?.contentWindow?.postMessage({ type: "rz-simulator", theme, status, catalog: medem || status !== "ready" ? null : catalog.data }, "*");
-  }, [theme, status, catalog.data, medem, loaded, visible]);
+    if (!loaded) return;
+    const details = customer && { name: customer.name, nif: customer.nif, address: customer.address, cpe: customer.cpe, cui: customer.cui, power: customer.power, gasBand: customer.gasBand };
+    frame.current?.contentWindow?.postMessage({ type: "rz-simulator", theme, status, customer: details, catalog: medem || status !== "ready" ? null : catalog.data }, "*");
+  }, [theme, status, catalog.data, medem, loaded, visible, customer]);
   useEffect(() => {
     const handle = (e: MessageEvent) => {
-      if (e.origin !== "null" || e.source !== frame.current?.contentWindow || e.data?.type !== "rz-simulator-height") return;
-      if (typeof e.data.height === "number" && Number.isFinite(e.data.height) && e.data.height > 80) setHeight(Math.min(32000, Math.ceil(e.data.height)));
+      const sender = frame.current?.contentWindow;
+      if (!sender || e.origin !== "null" || e.source !== sender) return;
+      if (e.data?.type === "rz-simulator-height") {
+        if (typeof e.data.height === "number" && Number.isFinite(e.data.height) && e.data.height > 80) setHeight(Math.min(32000, Math.ceil(e.data.height)));
+        return;
+      }
+      if (e.data?.type !== "rz-simulator-pdf" || !customer || pending.current) return;
+      const { requestId, pdf, action, filename } = e.data;
+      if (!Number.isSafeInteger(requestId) || requestId < 1 || (action !== "save" && action !== "download")) return;
+      const respond = (message: string) => {
+        if (frame.current?.contentWindow === sender) sender.postMessage({ type: "rz-simulator-pdf-result", requestId, message }, "*");
+      };
+      if (!(pdf instanceof Blob) || pdf.type !== "application/pdf" || pdf.size < 5 || typeof filename !== "string" || filename.length > 160 || /[\p{Cc}\p{Cf}/\\]/u.test(filename) || !/.+\.pdf$/i.test(filename)) {
+        respond("Não foi possível validar o PDF gerado.");
+        return;
+      }
+      if (pdf.size > maxPdfSize) { respond("O PDF excede o limite de 2 MB e não foi guardado."); return; }
+      const download = () => {
+        if (frame.current?.contentWindow === sender) {
+          const url = URL.createObjectURL(pdf);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = filename;
+          link.click();
+          setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        }
+      };
+      pending.current = true;
+      const file = new File([pdf], filename, { type: "application/pdf" });
+      void saveClientSimulation(customer.id, medem ? "medem" : "res-neg", file).then(() => {
+        if (action === "download") download();
+        respond("Proposta guardada na ficha do cliente.");
+      }, err => respond(`O PDF não foi guardado. ${errorMessage(err)}`)).finally(() => { pending.current = false; });
     };
     window.addEventListener("message", handle);
     return () => window.removeEventListener("message", handle);
-  }, []);
+  }, [customer, medem]);
   return <div hidden={!visible}>
     {status === "error" && !medem && <button type="button" onClick={() => void catalog.refetch()} className="mb-2 inline-flex items-center gap-2 text-sm font-semibold text-primary"><RefreshCw className="size-4" /> Voltar a consultar campanhas</button>}
     {failure ? <p role="alert" className="rounded-xl border border-border p-4">Não foi possível abrir {title}. Recarregue a página.</p> : !source ? <output className="block p-4 text-sm text-muted-foreground">A abrir {title}…</output> :
@@ -54,15 +109,30 @@ function Frame({ medem, visible }: { medem: boolean; visible: boolean }) {
 function useCatalogForFrame(medem: boolean) {
   return useCatalog(!medem);
 }
-export default function SimulatorsPage() {
+function Simulators({ customer }: { customer?: Customer }) {
   const [medem, setMedem] = useState(false);
   const [openedMedem, setOpenedMedem] = useState(false);
   return <section className="space-y-4">
-    <header className="flex items-start gap-3"><Calculator className="mt-1 size-6 text-primary" /><div><h1 className="text-2xl font-bold">Simuladores</h1><p className="text-sm text-muted-foreground">Compare preços de energia e descarregue a simulação em PDF.</p></div></header>
+    <header className="flex items-start gap-3"><Calculator className="mt-1 size-6 text-primary" /><div><h1 className="text-2xl font-bold">Simuladores</h1><p className="text-sm text-muted-foreground">{customer ? <>Cliente: <strong className="text-foreground">{customer.name}</strong> · Os PDFs guardados ou descarregados ficam na ficha do cliente.</> : "Compare preços de energia e descarregue a simulação em PDF."}</p></div></header>
     <nav aria-label="Simuladores" className="flex flex-wrap gap-2">
       {["Simulador RES/NEG", "Simulador Medem"].map((label, i) => <button key={label} type="button" aria-pressed={medem === Boolean(i)} onClick={() => { setMedem(Boolean(i)); if (i) setOpenedMedem(true); }} className={`rounded-lg border border-border px-4 py-2 text-sm font-semibold ${medem === Boolean(i) ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{label}</button>)}
     </nav>
-    <Frame medem={false} visible={!medem} />
-    {openedMedem && <Frame medem visible={medem} />}
+    <Frame medem={false} visible={!medem} customer={customer} />
+    {openedMedem && <Frame medem visible={medem} customer={customer} />}
   </section>;
+}
+
+export default function SimulatorsPage() {
+  const search = useSearch();
+  const raw = new URLSearchParams(search).get("cliente");
+  const id = raw !== null && /^[1-9]\d*$/.test(raw) && Number.isSafeInteger(Number(raw)) ? Number(raw) : null;
+  const detail = useClient(id);
+  const me = useMe();
+  if (raw === null) return <Simulators key="standalone" />;
+  if (id && detail.isPending) return <output className="block p-4 text-sm text-muted-foreground">A consultar ficha do cliente…</output>;
+  const d = detail.data;
+  if (detail.isError || !id || d?.id !== id || (me.role !== "admin" && d.ownerId !== me.id)) {
+    return <div className="rounded-xl border border-border p-4 text-sm" role="alert">Não é possível simular para esta ficha. <a className="font-semibold text-primary underline" href="/simuladores">Abrir simuladores sem ficha</a></div>;
+  }
+  return <Simulators key={id} customer={{ id, name: d.name, nif: d.nif, address: d.address, cpe: d.cpe, cui: d.cui, power: d.potencia, gasBand: d.escalao }} />;
 }

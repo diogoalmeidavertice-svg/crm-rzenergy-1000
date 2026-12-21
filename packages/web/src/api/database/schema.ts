@@ -95,6 +95,16 @@ export const clientPdfs = sqliteTable("client_pdfs", {
   objectKey: text("object_key"),
 }, (t) => [uniqueIndex("client_pdfs_slot").on(t.clientId, t.slot)]);
 
+export const clientSimulations = sqliteTable("client_simulations", {
+  id: text("id").primaryKey(),
+  clientId: integer("client_id").notNull().references(() => clients.id, { onDelete: "cascade" }),
+  simulator: text("simulator", { enum: ["res-neg", "medem"] }).notNull(),
+  name: text("name").notNull(),
+  digest: text("digest").notNull(),
+  objectKey: text("object_key").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => [uniqueIndex("client_simulations_digest").on(t.clientId, t.simulator, t.digest), index("client_simulations_history").on(t.clientId, t.createdAt)]);
+
 export const chatMessages = sqliteTable("chat_messages", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   room: text("room").notNull(),

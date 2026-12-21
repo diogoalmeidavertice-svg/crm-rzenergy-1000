@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { History } from "lucide-react";
+import { Calculator, History } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Modal } from "./ui/modal";
 import { Button } from "./ui/button";
 import { Spinner, StatusBadge } from "./status";
 import { useMe } from "./me";
+import { ClientSimulationPdfs } from "./client-simulation-pdfs";
 import { ProposalAction } from "./proposal-action";
 import { ClientScheduleAction } from "./client-schedule-action";
 import { useFeedback } from "./feedback";
@@ -263,6 +264,15 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
           </form>
 
           {detail.data && detail.data.id === clientId && !detail.isError && (isAdmin || detail.data.ownerId === me.id) && (
+            <section className="mt-5 border-t border-border pt-4">
+              <Button asChild variant="outline">
+                <a href={`/simuladores?cliente=${clientId}`} target="_blank" rel="noopener noreferrer"><Calculator /> Simular Fatura</a>
+              </Button>
+              <ClientSimulationPdfs key={`simulation-${clientId}`} clientId={detail.data.id} />
+            </section>
+          )}
+
+          {detail.data && detail.data.id === clientId && !detail.isError && (isAdmin || detail.data.ownerId === me.id) && (
             <ClientScheduleAction
               key={clientId}
               clientId={detail.data.id}
@@ -275,7 +285,7 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
           )}
 
           {clientId !== null && clientId > 0 && !detail.isError && detail.data?.ownerId === me.id && (
-            <ProposalAction key={clientId} clientId={clientId} />
+            <ProposalAction key={`external-proposal-${clientId}`} clientId={clientId} />
           )}
 
           {!isNew && !readOnly && (

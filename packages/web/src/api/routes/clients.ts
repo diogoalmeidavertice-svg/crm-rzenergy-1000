@@ -4,7 +4,7 @@ import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
 import { adminOnly, authed } from "../middleware/auth";
-import { deleteClientRecords } from "../lib/delete-clients";
+import { cleanDeletedSimulations, deleteClientRecords } from "../lib/delete-clients";
 import type { SessionUser } from "../lib/session";
 import { importBatchId } from "../shared/client-import";
 import { PAGE_SIZE, SERVICES, STATUSES, type Service } from "../shared/constants";
@@ -54,7 +54,9 @@ async function assertUser(id: number) {
 }
 
 async function deleteClients(ids: number[]) {
-  return db.transaction(async (tx) => ({ ok: true, deleted: await deleteClientRecords(tx, ids) }));
+  const { deleted, simulationKeys } = await db.transaction(tx => deleteClientRecords(tx, ids));
+  await cleanDeletedSimulations(simulationKeys);
+  return { ok: true, deleted };
 }
 
 export const clients = {

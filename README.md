@@ -75,3 +75,7 @@ Antes de publicar, aplique `migrations/005-chat.sql` à base de dados existente.
 Todos os utilizadores autenticados podem consultar os textos partilhados. Só os administradores podem criar e editar guiões (título e texto) e modelos de email (título, assunto e corpo). Os modelos são guardados no CRM e não enviam emails.
 
 Antes de publicar numa instalação existente, aplique as migrações `006-script-templates.sql` e `007-script-template-email-title.sql` em falta. Os modelos anteriores continuam a mostrar o assunto no botão até receberem um título.
+
+### PDFs de simulação nas fichas de cliente
+
+Antes de publicar, aplique `migrations/009-client-simulations.sql`. Os dois simuladores arquivam os PDFs no mesmo armazenamento privado usado pelos anexos (`S3_*`), mas os PDFs de simulação têm um histórico próprio e não são enviados em «Pedir Propostas». As permissões são as de edição da ficha (administrador ou responsável).

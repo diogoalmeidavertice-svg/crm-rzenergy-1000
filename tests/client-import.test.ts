@@ -1,6 +1,7 @@
 import { test, expect } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtemp, rm } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -31,6 +32,7 @@ test("CRM integration: named imports, shared templates, internal chat and energy
     sqlite.exec(`INSERT INTO script_templates VALUES ('7ce0aa8e-4f00-4c48-a6a8-2ff98261a903', 'email', 'Assunto anterior', 'Corpo anterior', 0)`);
     sqlite.exec(await Bun.file(new URL("../migrations/007-script-template-email-title.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/008-energy-campaigns.sql", import.meta.url)).text());
+    sqlite.exec(await Bun.file(new URL("../migrations/009-client-simulations.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
@@ -129,9 +131,58 @@ test("CRM integration: named imports, shared templates, internal chat and energy
     expect(getOwners("fresh")).toEqual([...Array(50).fill(1), ...Array(82).fill(2)]);
     expect(sqlite.query("SELECT count(*) AS n FROM clients WHERE cpe LIKE 'fresh-%' AND import_batch_id IS NULL").get()).toEqual({ n: 132 });
 
-    const purge = await remove(last.batch.id, "delete");
-    expect(purge.status).toBe(200);
-    expect((await purge.json()).json).toEqual({ deleted: 132 });
+    const resolveWeb = createRequire(new URL("../packages/web/package.json", import.meta.url)).resolve;
+    const { createORPCClient } = await import(resolveWeb("@orpc/client"));
+    const { RPCLink } = await import(resolveWeb("@orpc/client/fetch"));
+    const makeRpc = (token: string, site = "same-origin") => createORPCClient(new RPCLink({
+      url: "http://crm.test/api/rpc", headers: { Authorization: `Bearer ${token}`, "Sec-Fetch-Site": site },
+      fetch: request => Promise.resolve(app.request(request)),
+    })).clientSimulations;
+    const objects = new Map<string, ArrayBuffer>();
+    const store = Bun.serve({ port: 0, hostname: "127.0.0.1", async fetch(req) {
+      const { pathname } = new URL(req.url);
+      if (req.method === "PUT") { objects.set(pathname, await req.arrayBuffer()); return new Response(null); }
+      if (req.method === "DELETE") { objects.delete(pathname); return new Response(null, { status: 204 }); }
+      const file = objects.get(pathname);
+      return file ? new Response(file) : new Response(null, { status: 404 });
+    } });
+    const storageEnv = { S3_ENDPOINT: `http://127.0.0.1:${store.port}`, S3_BUCKET: "test", S3_ACCESS_KEY_ID: "test", S3_SECRET_ACCESS_KEY: "test" };
+    const priorStorage = Object.fromEntries(Object.keys(storageEnv).map(key => [key, process.env[key]]));
+    Object.assign(process.env, storageEnv);
+    try {
+      const simulations = makeRpc(admin);
+      const pdf = new File(["%PDF-1.3 synthetic test"], "Simulação.pdf", { type: "application/pdf" });
+      const input = { clientId: targetId, pdf, simulator: "res-neg" as const };
+      expect((await request("clientSimulations/list", { clientId: targetId }, "")).status).toBe(401);
+      expect((await request("clientSimulations/list", { clientId: targetId }, sales)).status).toBe(403);
+      await expect(makeRpc(sales).save(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(makeRpc(admin, "cross-site").save(input)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(simulations.save({ ...input, pdf: new File(["not a PDF"], "invalid.pdf", { type: "application/pdf" }) })).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      const [first, second] = await Promise.all([simulations.save(input), simulations.save(input)]);
+      expect(second).toEqual(first);
+      expect(objects.size).toBe(1);
+      expect(await simulations.list({ clientId: targetId })).toEqual([expect.objectContaining({ ...first, name: pdf.name, simulator: "res-neg" })]);
+      expect(await simulations.list({ clientId: freshId })).toEqual([]);
+      await expect(makeRpc(sales).download({ clientId: targetId, ...first })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(simulations.download({ clientId: freshId, ...first })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      const { url } = await simulations.download({ clientId: targetId, ...first });
+      expect(new URL(url).searchParams.get("X-Amz-Expires")).toBe("60");
+      expect(await (await fetch(url)).text()).toBe(await pdf.text());
+      sqlite.query("UPDATE clients SET owner_id = 3 WHERE id = ?").run(targetId);
+      expect(await makeRpc(sales).list({ clientId: targetId })).toHaveLength(1);
+      sqlite.query("UPDATE clients SET owner_id = 2 WHERE id = ?").run(targetId);
+      expect((await remove(last.batch.id, "delete", sales)).status).toBe(403);
+      const purge = await remove(last.batch.id, "delete");
+      expect(purge.status).toBe(200);
+      expect((await purge.json()).json).toEqual({ deleted: 132 });
+      expect(sqlite.query("SELECT client_id FROM client_simulations").all()).toEqual([]);
+      expect(objects.size).toBe(0);
+    } finally {
+      store.stop(true);
+      for (const [key, value] of Object.entries(priorStorage)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
     expect(getOwners("include-all")).toEqual(Array(90).fill(1)); // Original duplicates survive.
     expect(getOwners("mixed")).toEqual([...Array(111).fill(1), ...Array(21).fill(2)]);
     expect(sqlite.query("SELECT client_id FROM reports").all()).toEqual([{ client_id: freshId }]);

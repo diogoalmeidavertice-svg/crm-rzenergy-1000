@@ -8,6 +8,7 @@ import { clients } from "./routes/clients";
 import { events } from "./routes/events";
 import { reports } from "./routes/reports";
 import { proposals } from "./routes/proposals";
+import { clientSimulations } from "./routes/client-simulations";
 import { clientAttachments } from "./routes/client-attachments";
 import { dashboard } from "./routes/dashboard";
 import { chat } from "./routes/chat";
@@ -25,6 +26,7 @@ export const router = {
   reports,
   proposals,
   clientAttachments,
+  clientSimulations,
   dashboard,
   chat,
   scriptTemplates,

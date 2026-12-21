@@ -3,7 +3,7 @@ import { and, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import { clientImportBatches, clients, users } from "../database/schema";
-import { deleteClientRecords } from "../lib/delete-clients";
+import { cleanDeletedSimulations, deleteClientRecords } from "../lib/delete-clients";
 import { adminOnly } from "../middleware/auth";
 import { IMPORT_BATCH_NAME_MAX, IMPORT_MAX_BYTES, IMPORT_MAX_ROWS, importAllocation, importBatchId, importRow, type ImportRow } from "../shared/client-import";
 
@@ -46,22 +46,26 @@ export const clientImport = {
   listBatches: adminOnly.handler(() => db.select().from(clientImportBatches)
     .orderBy(desc(clientImportBatches.createdAt), desc(clientImportBatches.id))),
   deleteBatch: adminOnly.input(z.object({ id: importBatchId, mode: z.enum(["keep", "delete"]) }))
-    .handler(({ input }) => db.transaction(async (tx) => {
-      const batchWhere = eq(clientImportBatches.id, input.id);
-      const [batch] = await tx.select({ id: clientImportBatches.id }).from(clientImportBatches).where(batchWhere);
-      if (!batch) throw new ORPCError("NOT_FOUND", { message: "Base importada não encontrada." });
+    .handler(async ({ input }) => {
+      const { deleted, simulationKeys } = await db.transaction(async (tx) => {
+        const batchWhere = eq(clientImportBatches.id, input.id);
+        const [batch] = await tx.select({ id: clientImportBatches.id }).from(clientImportBatches).where(batchWhere);
+        if (!batch) throw new ORPCError("NOT_FOUND", { message: "Base importada não encontrada." });
 
-      const members = eq(clients.importBatchId, input.id);
-      let deleted = 0;
-      if (input.mode === "keep") {
-        await tx.update(clients).set({ importBatchId: null }).where(members);
-      } else {
-        const ids = await tx.select({ id: clients.id }).from(clients).where(members);
-        deleted = await deleteClientRecords(tx, ids.map(({ id }) => id));
-      }
-      await tx.delete(clientImportBatches).where(batchWhere);
+        const members = eq(clients.importBatchId, input.id);
+        let result = { deleted: 0, simulationKeys: [] as string[] };
+        if (input.mode === "keep") {
+          await tx.update(clients).set({ importBatchId: null }).where(members);
+        } else {
+          const ids = await tx.select({ id: clients.id }).from(clients).where(members);
+          result = await deleteClientRecords(tx, ids.map(({ id }) => id));
+        }
+        await tx.delete(clientImportBatches).where(batchWhere);
+        return result;
+      });
+      await cleanDeletedSimulations(simulationKeys);
       return { deleted };
-    })),
+    }),
   check: adminOnly.input(z.object({ rows: importRows })).handler(async ({ input }) => {
     validateRows(input);
     const duplicates = await findDuplicates(db, input.rows);

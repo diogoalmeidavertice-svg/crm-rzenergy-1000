@@ -66,7 +66,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px
 </div>
 <div id="out"></div>
 <div id="wDet" style="display:none;margin:8px 0"><label>Proposta no PDF: todas as campanhas ou só uma campanha</label><select id="detSel" oninput="DETREF=this.value" onchange="DETREF=this.value"></select></div>
-<button class="dl" id="dl" onclick="makePdf()">⬇ Descarregar PDF</button> <span id="dls" class="note" role="status"></span>
+<button class="dl" id="dl" onclick="makePdf()">⬇ Descarregar PDF</button> <button class="dl" id="save-proposal" hidden onclick="makePdf('save')">Guardar Proposta</button> <span id="dls" class="note" role="status"></span>
 <p class="note" id="nt"></p>
 </main>
 <script>
@@ -133,7 +133,7 @@ $('svcT').textContent=g?'Serviço de gás (se previsto na ficha)':'Serviço de p
 const hasTs=seg=='lr'||seg=='gr';$('wTs').style.display=hasTs?'flex':'none';const v=$('bva').valueAsNumber,fv=$('bfv').valueAsNumber,biTotal=Number.isFinite(v+fv)&&v>=0&&fv>=0?+(v+fv).toPrecision(15):null;
 if(bi&&!tri)$('kwh').value=biTotal??'';
 LAST=null;
-for(const i of ['dl','wDet'])$(i).style.display='none';$('nt').textContent='';$('dls').textContent='';
+for(const i of ['dl','save-proposal','wDet'])$(i).style.display='none';$('nt').textContent='';if($('save-proposal').hidden)$('dls').textContent='';
 const status=$('catalogStatus');status.textContent=CATSTATE==='error'?'Não foi possível consultar as campanhas. Volta a tentar no CRM.':CATSTATE!=='ready'?'A consultar as campanhas publicadas…':'';
 $('out').textContent='';if(CATSTATE!=='ready')return;
 if(indexOnly&&!hasSimpleIndex&&!hasTri){$('out').textContent='Não há tarifários indexados publicados e válidos para o segmento, ciclo horário e potência selecionados.';return;}
@@ -145,7 +145,7 @@ else if(bi){o.kwh=biTotal;o.vz=o.kwh>0?v/o.kwh:0;o.biKwh={v,fv}}
 let cur=+($('tx').value=='1'?$('cur2'):$('cur')).value||0,cy=cur*365/o.days;const curL=cur;let gasR=null,oG=null,gcur=0;
 let rs=campaigns.map(c=>calc(c,o)).filter(Boolean).sort((a,b)=>a.y1-b.y1);
 if(!rs.length){$('out').textContent=hasTri&&!o.omTri.every(Number.isFinite)?'Indica o OMIE médio de ponta, cheias e vazio para comparar o plano tri-horário indexado.':hasSimpleIndex&&!Number.isFinite(o.om)?'Indica o OMIE médio para comparar planos indexados.':'Não há campanhas publicadas, válidas e compatíveis com os dados indicados.';return;}
-const mx=Math.max(...rs.map(r=>r.y1),cy),b=rs[0],sv=cy-b.y1;LAST={o,cur,cy,rs,seg,dual,gasR,oG,gcur,curL};detOpts(rs);['dl'].forEach(i=>{$(i).style.display='inline-block'});
+const mx=Math.max(...rs.map(r=>r.y1),cy),b=rs[0],sv=cy-b.y1;LAST={o,cur,cy,rs,seg,dual,gasR,oG,gcur,curL};detOpts(rs);$('dl').style.display='inline-block';$('save-proposal').style.display='inline-block';
 let h=`<div class="verdict">${cur<=0?`<div class="big">Mais barata: ${esc(b.c.n)}${dual?' + '+gasR.c.n:''}</div><div>Custa ${eur(b.y1)}/ano. Indica o valor atual para ver a poupança.</div>`:sv>0?`<div class="big">Compensa mais: ${esc(b.c.n)}${dual?' + '+gasR.c.n:''}</div><div>Poupas <b>${eur(sv)}/ano</b> (${eur(sv/12)}/mês) face aos ${eur(cur)} que pagas por fatura${b.bo?' – já com o bónus do 1.º ano':''}.</div>`:`<div class="big">O teu contrato atual já é mais barato</div><div>A melhor campanha (${esc(b.c.n)}${dual?' + '+gasR.c.n:''}) custaria ${eur(b.y1-cy)}/ano a mais.</div>`}</div>`;
 rs.forEach((r,i)=>{const d=cy-r.y1,s2=cy-r.yn;
 h+=`<div class="row${i?'':' best'}"><div class="top"><span><span class="nm">${i+1}. ${lnk(r.c)}</span>${i?'':'<span class="tag">Melhor</span>'}<br><span class="ref">${esc(r.c.r)} · ${esc(r.c.f)}${dual?' · gás: '+gasR.c.r:''}${r.c.t?' · '+r.c.t:''}</span></span><span class="nm">${eur(r.cost-(r.bl||[]).reduce((a,x)=>a+x.p,0))} / fatura${(r.bl||[]).length?' (com bónus)':''}</span></div>
@@ -237,7 +237,7 @@ if(y>250){d.addPage();hdr();y=44}
 d.setDrawColor(0,164,67);d.setLineWidth(.4);d.line(14,y,196,y);y+=7;d.setFont('helvetica','bold');d.setFontSize(10);d.setTextColor(20,35,26);d.text('O seu comercial',14,y);y+=6;
 [['Nome',$('cnome').value,''],['Telemóvel',$('ctel').value,'tel:'+String($('ctel').value).replace(/[^\d+]/g,'')],['Email',$('cmail').value,'mailto:'+String($('cmail').value).replace(/[<>"'\s]/g,'')]].forEach(a=>{d.setFont('helvetica','bold');d.setFontSize(9.5);d.setTextColor(20,35,26);d.text(a[0]+': ',14,y);const w=d.getTextWidth(a[0]+': ');d.setFont('helvetica','normal');if(a[1]&&a[2]){d.setTextColor(0,102,204);d.textWithLink(a[1],14+w,y,{url:a[2]})}else d.text(a[1]||'-',14+w,y);y+=5.5});
 
-d.save(pdfName());st.textContent='';}
+await deliverSimulationPdf(d,pdfName(),mode==='save'?'save':'download');}
 catch(e){st.textContent='Não foi possível gerar o PDF.';}}
 
 const hojeISO=()=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Europe/Lisbon',year:'numeric',month:'2-digit',day:'2-digit'}).format();
