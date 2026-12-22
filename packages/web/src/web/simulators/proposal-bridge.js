@@ -8,6 +8,7 @@ function bindSimulationProposal({ medem, linked }) {
   const host = new URL(document.baseURI).origin;
   let ready = !linked, active = false, requestId = 0;
   download.disabled = linked;
+  save.hidden = linked;
 
   window.addEventListener('message', ev => {
     if (ev.source !== parent || ev.origin !== host) return;
@@ -45,11 +46,10 @@ function bindSimulationProposal({ medem, linked }) {
   });
 
   return async function deliver(doc, filename, action) {
-    if (!linked) { doc.save(filename); status.textContent = ''; return; }
     if (!ready || active) return;
     active = true;
     download.disabled = save.disabled = true;
-    status.textContent = 'A guardar PDF na ficha…';
+    status.textContent = 'A preparar proposta…';
     try {
       // Keep the same bytes when only the action changes (Guardar -> Descarregar).
       if (globalThis.crypto?.subtle) {

@@ -103,7 +103,17 @@ export const clientSimulations = sqliteTable("client_simulations", {
   digest: text("digest").notNull(),
   objectKey: text("object_key").notNull(),
   createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-}, (t) => [uniqueIndex("client_simulations_digest").on(t.clientId, t.simulator, t.digest), index("client_simulations_history").on(t.clientId, t.createdAt)]);
+}, (t) => [uniqueIndex("client_simulations_digest").on(t.clientId, t.simulator, t.digest), index("client_simulations_history").on(t.clientId, t.createdAt), index("client_simulations_archive").on(t.simulator, t.createdAt, t.id)]);
+
+export const standaloneProposals = sqliteTable("standalone_proposals", {
+  id: text("id").primaryKey(),
+  ownerId: integer("owner_id").notNull(),
+  simulator: text("simulator", { enum: ["res-neg", "medem"] }).notNull(),
+  name: text("name").notNull(),
+  digest: text("digest").notNull(),
+  objectKey: text("object_key").notNull(),
+  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+}, (t) => [uniqueIndex("standalone_proposals_digest").on(t.ownerId, t.simulator, t.digest), index("standalone_proposals_history").on(t.simulator, t.createdAt, t.id)]);
 
 export const chatMessages = sqliteTable("chat_messages", {
   id: integer("id").primaryKey({ autoIncrement: true }),

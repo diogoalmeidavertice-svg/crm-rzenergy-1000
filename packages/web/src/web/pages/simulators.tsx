@@ -5,7 +5,8 @@ import { useTheme } from "../components/theme";
 import { useCatalog } from "../queries/campaigns";
 import { useClient } from "../queries/clients";
 import { useMe } from "../components/me";
-import { saveClientSimulation } from "../queries/client-simulations";
+import { ProposalDestination, SimulatorProposals } from "../components/simulator-proposals";
+import { useSaveClientSimulation } from "../queries/client-simulations";
 import { client, errorMessage } from "../lib/api";
 import proposalBridge from "../simulators/proposal-bridge.js?raw";
 
@@ -51,6 +52,10 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
   const frame = useRef<HTMLIFrameElement>(null);
   const pending = useRef(false);
   const linked = !!customer;
+  const saveSimulation = useSaveClientSimulation();
+  const [destination, setDestination] = useState<{
+    filename: string; action: "save" | "download"; save: (id: number | null) => Promise<void>; cancel: () => void;
+  } | null>(null);
   const [source, setSource] = useState("");
   const [failure, setFailure] = useState(false);
   const [height, setHeight] = useState(800);
@@ -81,7 +86,7 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
         if (match) setSheet({ id: match.id, name: match.name, ref: match.ref });
         return;
       }
-      if (e.data?.type !== "rz-simulator-pdf" || !customer || pending.current) return;
+      if (e.data?.type !== "rz-simulator-pdf" || !visible || pending.current) return;
       const { requestId, pdf, action, filename } = e.data;
       if (!Number.isSafeInteger(requestId) || requestId < 1 || (action !== "save" && action !== "download")) return;
       const respond = (message: string) => {
@@ -104,18 +109,27 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
       };
       pending.current = true;
       const file = new File([pdf], filename, { type: "application/pdf" });
-      void saveClientSimulation(customer.id, medem ? "medem" : "res-neg", file).then(() => {
+      const finish = (message: string) => {
+        respond(message);
+        pending.current = false;
+        setDestination(null);
+      };
+      const persist = async (clientId: number | null) => {
+        await saveSimulation(clientId, medem ? "medem" : "res-neg", file);
         if (action === "download") download();
-        respond("Proposta guardada na ficha do cliente.");
-      }, err => respond(`O PDF não foi guardado. ${errorMessage(err)}`)).finally(() => { pending.current = false; });
+        finish(clientId === null ? "Proposta guardada em Propostas." : "Proposta guardada na ficha do cliente e em Propostas.");
+      };
+      if (customer) void persist(customer.id).catch(err => finish(`O PDF não foi guardado. ${errorMessage(err)}`));
+      else setDestination({ filename, action, save: persist, cancel: () => finish("Operação cancelada.") });
     };
     window.addEventListener("message", handle);
     return () => window.removeEventListener("message", handle);
-  }, [customer, medem, visible, status, catalog.data]);
+  }, [customer, medem, visible, status, catalog.data, saveSimulation]);
   return <div hidden={!visible}>
     {status === "error" && !medem && <button type="button" onClick={() => void catalog.refetch()} className="mb-2 inline-flex items-center gap-2 text-sm font-semibold text-primary"><RefreshCw className="size-4" /> Voltar a consultar campanhas</button>}
     {failure ? <p role="alert" className="rounded-xl border border-border p-4">Não foi possível abrir {title}. Recarregue a página.</p> : !source ? <output className="block p-4 text-sm text-muted-foreground">A abrir {title}…</output> :
-      <SimulatorDocument ref={frame} title={title} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" source={source} onLoad={() => onLoaded(true)} className="block w-full rounded-xl border border-border bg-card" style={{ height, visibility: loaded ? "visible" : "hidden" }} />}
+      <SimulatorDocument ref={frame} title={title} sandbox="allow-scripts" referrerPolicy="no-referrer" source={source} onLoad={() => onLoaded(true)} className="block w-full rounded-xl border border-border bg-card" style={{ height, visibility: loaded ? "visible" : "hidden" }} />}
+    {destination && <ProposalDestination filename={destination.filename} action={destination.action} onSave={destination.save} onCancel={destination.cancel} />}
     {sheet && <CampaignSheet key={sheet.id} sheet={sheet} onClose={() => setSheet(null)} />}
   </div>;
 }
@@ -153,15 +167,16 @@ function useCatalogForFrame(medem: boolean) {
   return useCatalog(!medem);
 }
 function Simulators({ customer }: { customer?: Customer }) {
-  const [medem, setMedem] = useState(false);
+  const [tab, setTab] = useState(0);
   const [openedMedem, setOpenedMedem] = useState(false);
   return <section className="space-y-4">
-    <header className="flex items-start gap-3"><Calculator className="mt-1 size-6 text-primary" /><div><h1 className="text-2xl font-bold">Simuladores</h1><p className="text-sm text-muted-foreground">{customer ? <>Cliente: <strong className="text-foreground">{customer.name}</strong> · Os PDFs guardados ou descarregados ficam na ficha do cliente.</> : "Compare preços de energia e descarregue a simulação em PDF."}</p></div></header>
+    <header className="flex items-start gap-3"><Calculator className="mt-1 size-6 text-primary" /><div><h1 className="text-2xl font-bold">Simuladores</h1><p className="text-sm text-muted-foreground">{customer ? <>Cliente: <strong className="text-foreground">{customer.name}</strong> · Os PDFs guardados ou descarregados ficam na ficha do cliente e em Propostas.</> : "Compare preços de energia e descarregue a simulação em PDF."}</p></div></header>
     <nav aria-label="Simuladores" className="flex flex-wrap gap-2">
-      {["Simulador RES/NEG", "Simulador Medem"].map((label, i) => <button key={label} type="button" aria-pressed={medem === Boolean(i)} onClick={() => { setMedem(Boolean(i)); if (i) setOpenedMedem(true); }} className={`rounded-lg border border-border px-4 py-2 text-sm font-semibold ${medem === Boolean(i) ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{label}</button>)}
+      {["Simulador RES/NEG", "Simulador Medem", "Propostas"].map((label, i) => <button key={label} type="button" aria-pressed={tab === i} onClick={() => { setTab(i); if (i === 1) setOpenedMedem(true); }} className={`rounded-lg border border-border px-4 py-2 text-sm font-semibold ${tab === i ? "bg-primary text-primary-foreground" : "bg-card hover:bg-muted"}`}>{label}</button>)}
     </nav>
-    <Frame medem={false} visible={!medem} customer={customer} />
-    {openedMedem && <Frame medem visible={medem} customer={customer} />}
+    <Frame medem={false} visible={tab === 0} customer={customer} />
+    {openedMedem && <Frame medem visible={tab === 1} customer={customer} />}
+    {tab === 2 && <SimulatorProposals />}
   </section>;
 }
 

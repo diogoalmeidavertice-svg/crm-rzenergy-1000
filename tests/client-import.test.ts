@@ -35,6 +35,7 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     sqlite.exec(await Bun.file(new URL("../migrations/007-script-template-email-title.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/008-energy-campaigns.sql", import.meta.url)).text());
     sqlite.exec(await Bun.file(new URL("../migrations/009-client-simulations.sql", import.meta.url)).text());
+    sqlite.exec(await Bun.file(new URL("../migrations/010-standalone-proposals.sql", import.meta.url)).text());
     const { default: app } = await import("../packages/web/src/api");
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
@@ -196,6 +197,27 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
       const { url } = await simulations.download({ clientId: targetId, ...first });
       expect(new URL(url).searchParams.get("X-Amz-Expires")).toBe("60");
       expect(await (await fetch(url)).text()).toBe(await pdf.text());
+      const history = { simulator: "res-neg" as const };
+      expect((await request("clientSimulations/history", history, "")).status).toBe(401);
+      expect((await request("clientSimulations/clientOptions", { search: "" }, "")).status).toBe(401);
+      expect((await request("clientSimulations/download", { clientId: null, ...first }, "")).status).toBe(401);
+      expect(await simulations.history(history)).toEqual({ items: [expect.objectContaining({ ...first, clientId: targetId, name: pdf.name, createdAt: expect.any(Date) })], hasMore: false });
+      expect((await makeRpc(sales).history(history)).items).toEqual([]);
+      const target = sqlite.query<{ name: string }, [number]>("SELECT name FROM clients WHERE id = ?").get(targetId)!;
+      expect((await simulations.clientOptions({ search: target.name })).items).toContainEqual(expect.objectContaining({ id: targetId }));
+      expect((await makeRpc(call).clientOptions({ search: target.name })).items).toEqual([]);
+      expect((await simulations.clientOptions({ search: "%" })).items).toEqual([]);
+      const standaloneInput = { ...input, clientId: null, simulator: "medem" as const };
+      const [detached, duplicate] = await Promise.all([makeRpc(sales).save(standaloneInput), makeRpc(sales).save(standaloneInput)]);
+      expect(duplicate).toEqual(detached);
+      expect(objects.size).toBe(2);
+      const medem = { simulator: "medem" as const };
+      expect((await makeRpc(sales).history(medem)).items).toEqual([expect.objectContaining({ ...detached, clientId: null, clientName: null, name: pdf.name })]);
+      expect((await simulations.history(medem)).items).toHaveLength(1);
+      expect((await makeRpc(call).history(medem)).items).toEqual([]);
+      await expect(makeRpc(call).download({ clientId: null, ...detached })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      const detachedDownload = await makeRpc(sales).download({ clientId: null, ...detached });
+      expect(await (await fetch(detachedDownload.url)).text()).toBe(await pdf.text());
       sqlite.query("UPDATE clients SET owner_id = 3 WHERE id = ?").run(targetId);
       expect(await makeRpc(sales).list({ clientId: targetId })).toHaveLength(1);
       sqlite.query("UPDATE clients SET owner_id = 2 WHERE id = ?").run(targetId);
@@ -204,7 +226,8 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
       expect(purge.status).toBe(200);
       expect((await purge.json()).json).toEqual({ deleted: 132 });
       expect(sqlite.query("SELECT client_id FROM client_simulations").all()).toEqual([]);
-      expect(objects.size).toBe(0);
+      expect(objects.size).toBe(1); // Removing a client never deletes standalone proposals.
+      expect((await simulations.history(history)).items).toEqual([]);
     } finally {
       store.stop(true);
       for (const [key, value] of Object.entries(priorStorage)) {
