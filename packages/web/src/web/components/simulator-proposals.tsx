@@ -1,10 +1,11 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Download, FileText } from "lucide-react";
+import { Download, FileText, Trash2 } from "lucide-react";
+import { useFeedback } from "./feedback";
 import { Button } from "./ui/button";
 import { Spinner } from "./status";
 import { errorMessage } from "../lib/api";
 import { formatDateTime } from "../lib/format";
-import { downloadClientSimulation, useProposalClients, useProposalHistory, type SimulatorType } from "../queries/client-simulations";
+import { downloadClientSimulation, useProposalClients, useProposalHistory, useRemoveSimulationProposal, type SimulatorType } from "../queries/client-simulations";
 
 function Pages({ page, hasMore, onPage }: { page: number; hasMore?: boolean; onPage: (page: number) => void }) {
   if (page === 1 && !hasMore) return null;
@@ -62,6 +63,24 @@ function ProposalGroup({ simulator, title }: { simulator: SimulatorType; title: 
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const query = useProposalHistory(simulator, page);
+  const { confirm, toast } = useFeedback();
+  const removal = useRemoveSimulationProposal();
+  const remove = async (pdf: { id: string; clientId: number | null; name: string }) => {
+    const accepted = await confirm({
+      title: "Eliminar proposta?",
+      message: <><strong className="break-all text-foreground">{pdf.name}</strong><p className="mt-1">{pdf.clientId === null
+        ? "O PDF será eliminado de Propostas."
+        : "O PDF será eliminado de Propostas e da ficha do cliente."} Esta ação não pode ser anulada.</p></>,
+      confirmLabel: "Eliminar proposta",
+      danger: true,
+    });
+    if (!accepted) return;
+    setError("");
+    try {
+      await removal.mutateAsync({ id: pdf.id, clientId: pdf.clientId });
+      toast("Proposta eliminada.");
+    } catch (err) { setError(errorMessage(err)); }
+  };
   const download = async (clientId: number | null, id: string) => {
     setBusy(id); setError("");
     try {
@@ -80,7 +99,10 @@ function ProposalGroup({ simulator, title }: { simulator: SimulatorType; title: 
       <p className="mt-3 text-sm text-muted-foreground">{page === 1 ? "Ainda não há propostas guardadas." : "Não há propostas nesta página."}</p> :
       <ul className="mt-2 divide-y divide-border">{query.data.items.map(pdf => <li key={pdf.id} className="flex items-center justify-between gap-3 py-2.5 text-sm">
         <div className="min-w-0"><p className="break-all font-semibold">{pdf.name}</p><p className="break-words text-xs text-muted-foreground">{pdf.clientName ?? "Sem cliente"} · {formatDateTime(pdf.createdAt)}</p></div>
-        <Button type="button" variant="ghost" size="sm" disabled={busy !== null} aria-label={`Descarregar ${pdf.name}`} onClick={() => void download(pdf.clientId, pdf.id)}>{busy === pdf.id ? <Spinner /> : <Download className="size-4" />}</Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button type="button" variant="ghost" size="icon" disabled={busy !== null || removal.isPending} aria-label={`Descarregar ${pdf.name}`} onClick={() => void download(pdf.clientId, pdf.id)}>{busy === pdf.id ? <Spinner /> : <Download className="size-4" />}</Button>
+          <Button type="button" variant="ghost" size="icon" className="text-destructive hover:bg-destructive/10 hover:text-destructive" disabled={busy !== null || removal.isPending} aria-label={`Eliminar ${pdf.name}`} title="Eliminar proposta" onClick={() => void remove(pdf)}>{removal.isPending && removal.variables?.id === pdf.id ? <Spinner /> : <Trash2 className="size-4" />}</Button>
+        </div>
       </li>)}</ul>}
     {error && <p role="alert" className="mt-2 text-sm text-red-700 dark:text-red-300">{error}</p>}
     <Pages page={page} hasMore={query.data?.hasMore} onPage={setPage} />

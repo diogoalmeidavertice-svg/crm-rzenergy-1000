@@ -221,12 +221,30 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
       sqlite.query("UPDATE clients SET owner_id = 3 WHERE id = ?").run(targetId);
       expect(await makeRpc(sales).list({ clientId: targetId })).toHaveLength(1);
       sqlite.query("UPDATE clients SET owner_id = 2 WHERE id = ?").run(targetId);
+      const linkedId = { clientId: targetId, ...first };
+      const standaloneId = { clientId: null, ...detached };
+      expect((await request("clientSimulations/remove", linkedId, "")).status).toBe(401);
+      await expect(makeRpc(admin, "cross-site").remove(linkedId)).rejects.toMatchObject({ code: "FORBIDDEN" });
+      await expect(makeRpc(sales).remove(linkedId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(simulations.remove({ ...linkedId, clientId: freshId })).rejects.toMatchObject({ code: "NOT_FOUND" });
+      await expect(makeRpc(call).remove(standaloneId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect(objects.size).toBe(2);
+      expect(await simulations.remove(linkedId)).toEqual({ ok: true });
+      expect(await simulations.list({ clientId: targetId })).toEqual([]);
+      expect((await simulations.history(history)).items).toEqual([]);
+      await expect(simulations.download(linkedId)).rejects.toMatchObject({ code: "NOT_FOUND" });
+      expect((await fetch(url)).status).toBe(404);
+      await simulations.save(input); // keep exercising client deletion cleanup as well
       expect((await remove(last.batch.id, "delete", sales)).status).toBe(403);
       const purge = await remove(last.batch.id, "delete");
       expect(purge.status).toBe(200);
       expect((await purge.json()).json).toEqual({ deleted: 132 });
       expect(sqlite.query("SELECT client_id FROM client_simulations").all()).toEqual([]);
       expect(objects.size).toBe(1); // Removing a client never deletes standalone proposals.
+      expect(await makeRpc(sales).remove(standaloneId)).toEqual({ ok: true });
+      expect((await makeRpc(sales).history(medem)).items).toEqual([]);
+      expect((await fetch(detachedDownload.url)).status).toBe(404);
+      expect(objects.size).toBe(0);
       expect((await simulations.history(history)).items).toEqual([]);
     } finally {
       store.stop(true);

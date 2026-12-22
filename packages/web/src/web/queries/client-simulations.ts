@@ -1,5 +1,5 @@
 import { useCallback } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { client, orpc } from "../lib/api";
 
 export type SimulatorType = "res-neg" | "medem";
@@ -14,3 +14,10 @@ export function useSaveClientSimulation() {
   }, [cache]);
 }
 export const downloadClientSimulation = (clientId: number | null, id: string) => client.clientSimulations.download({ clientId, id });
+
+export function useRemoveSimulationProposal() {
+  const cache = useQueryClient();
+  return useMutation(orpc.clientSimulations.remove.mutationOptions({ onSuccess: () =>
+    cache.invalidateQueries({ queryKey: orpc.clientSimulations.key() }),
+  }));
+}

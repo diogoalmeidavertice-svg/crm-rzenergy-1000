@@ -1,14 +1,16 @@
 import { ORPCError } from "@orpc/server";
-import { and, asc, desc, eq, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import { clientSimulations as PDFs, clients, standaloneProposals as Standalone } from "../database/schema";
+import { cleanDeletedSimulations } from "../lib/delete-clients";
 import { isPdf, MAX_PDF_BYTES, PDF_TYPE, privatePdfStorage, validPdfName } from "../lib/private-pdfs";
 import type { SessionUser } from "../lib/session";
 import { authed } from "../middleware/auth";
 import { clientOwnerScope, getAccessibleClient } from "./clients";
 
 const clientInput = z.object({ clientId: z.number().int().positive() });
+const proposalInput = z.object({ clientId: z.number().int().positive().nullable(), id: z.uuid() });
 const simulatorType = z.enum(["res-neg", "medem"]);
 const pageInput = z.object({ page: z.number().int().min(1).max(1_000_000).default(1) });
 const pageSize = 20;
@@ -100,7 +102,18 @@ export const clientSimulations = {
     if (existing) return existing;
     throw new ORPCError("FORBIDDEN", { message: "Já não pode guardar propostas nesta ficha." });
   }),
-  download: authed.input(z.object({ clientId: z.number().int().positive().nullable(), id: z.uuid() })).handler(async ({ input, context }) => {
+  remove: sameOrigin.input(proposalInput).handler(async ({ input, context }) => {
+    const [removed] = input.clientId === null
+      ? await db.delete(Standalone).where(and(eq(Standalone.id, input.id), standaloneScope(context.user)))
+        .returning({ key: Standalone.objectKey })
+      : await db.delete(PDFs).where(and(eq(PDFs.id, input.id), eq(PDFs.clientId, input.clientId),
+        exists(db.select({ id: clients.id }).from(clients).where(visibleClient(input.clientId, context.user))),
+      )).returning({ key: PDFs.objectKey });
+    if (!removed) throw new ORPCError("NOT_FOUND", { message: "Proposta não encontrada." });
+    await cleanDeletedSimulations([removed.key]);
+    return { ok: true };
+  }),
+  download: authed.input(proposalInput).handler(async ({ input, context }) => {
     const [pdf] = input.clientId === null
       ? await db.select({ name: Standalone.name, objectKey: Standalone.objectKey }).from(Standalone)
         .where(and(eq(Standalone.id, input.id), standaloneScope(context.user)))
