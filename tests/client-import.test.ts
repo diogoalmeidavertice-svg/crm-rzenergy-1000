@@ -354,11 +354,11 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     const energy = (method: string, input?: unknown, token = admin) => request(`campaigns/${method}`, input, token);
     const fixed = { ...emptyReview, name: "Campanha de teste", ref: "FIXEDTEST", end: "2099-12-31", type: "fixed", prices: { p5: [0.6, 0.55, 0.5], s: [0.2, 0.19, 0.18] } };
     const review = { id, revision: 0, evidence: "OCR: só para administradores", publish: true, confirmed: true, review: fixed };
-    for (const [method, input] of Object.entries({ list: undefined, catalog: undefined, prepare: { filename: "ficha.pdf", size: 12 }, finish: { id }, save: review, archive: { id }, removeDraft: { id, revision: 0 }, download: { id } })) {
+    for (const [method, input] of Object.entries({ list: undefined, catalog: undefined, prepare: { filename: "ficha.pdf", size: 12 }, finish: { id }, save: review, archive: { id }, removeDraft: { id, revision: 0 }, download: { id, inline: true } })) {
       expect((await energy(method, input, "")).status).toBe(401);
       if (["prepare", "finish", "save", "archive", "removeDraft"].includes(method)) for (const token of [sales, call]) expect((await energy(method, input, token)).status).toBe(403);
     }
-    expect((await energy("download", { id }, sales)).status).toBe(404);
+    expect((await energy("download", { id, inline: true }, sales)).status).toBe(404);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual([]);
     expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([]);
     expect((await energy("save", { ...review, confirmed: false })).status).toBe(400);
@@ -367,7 +367,22 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     await resultOf(energy("save", review));
     expect((await energy("save", review)).status).toBe(409);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([expect.objectContaining({ id, state: "published", evidence: "" })]));
-    expect((await resultOf(energy("catalog", undefined, call))).lr).toEqual([{ ...fixed, campaignB: false }]);
+    expect((await resultOf(energy("catalog", undefined, call))).lr).toEqual([{ ...fixed, id, campaignB: false }]);
+    Object.assign(process.env, storageEnv);
+    try {
+      for (const inline of [true, undefined]) {
+        const { url } = await resultOf(energy("download", { id, inline }, sales));
+        const signed = new URL(url);
+        expect(signed.pathname).toBe("/test/private/file.pdf");
+        expect(signed.searchParams.get("response-content-type")).toBe(inline ? "application/pdf" : "application/octet-stream");
+        expect(signed.searchParams.get("response-content-disposition")).toStartWith(inline ? "inline;" : "attachment;");
+        expect(signed.searchParams.get("X-Amz-Expires")).toBe("60");
+      }
+    } finally {
+      for (const [key, value] of Object.entries(priorStorage)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
     const published = (await resultOf(energy("list"))).items.find((item: { id: string }) => item.id === id);
     const edited = { ...fixed, name: "Campanha de teste revista", campaignB: true };
     const edit = { ...review, revision: 1, review: edited };
@@ -377,10 +392,10 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     expect((await energy("save", { ...edit, review: { ...edited, prices: {} } })).status).toBe(400);
     expect((await energy("save", { ...edit, review: { ...edited, ref: "TRIHOIND264", type: "consult" } })).status).toBe(409);
     expect((await energy("save", { ...edit, id: tri })).status).toBe(400);
-    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([{ ...fixed, campaignB: false }]);
+    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([{ ...fixed, id, campaignB: false }]);
     expect(await resultOf(energy("save", edit))).toEqual({ id, revision: 2 });
     expect((await energy("save", edit)).status).toBe(409);
-    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([edited]);
+    expect((await resultOf(energy("catalog", undefined, sales))).lr).toEqual([{ ...edited, id }]);
     expect((await resultOf(energy("list", undefined, sales))).items).toEqual(expect.arrayContaining([
       expect.objectContaining({ id, review: edited, state: "published", publishedAt: published.publishedAt, filename: published.filename, ready: true, evidence: "" }),
     ]));
@@ -398,7 +413,7 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     expect(parallelDual.map(r => r.status).sort()).toEqual([200, 409]);
     const winner = parallelDual[0]!.ok ? publishA : publishB;
     const loser = winner === publishA ? publishB : publishA;
-    expect((await resultOf(energy("catalog", undefined, sales))).gr).toEqual([{ ...winner.review, campaignB: false }]);
+    expect((await resultOf(energy("catalog", undefined, sales))).gr).toEqual([{ ...winner.review, id: winner.id, campaignB: false }]);
     expect(await resultOf(energy("save", { ...winner, revision: 1 }))).toEqual({ id: winner.id, revision: 2 });
     await resultOf(energy("save", { ...winner, revision: 2, review: { ...winner.review, dualGas: false } }));
     await resultOf(energy("save", loser));
@@ -416,7 +431,7 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
 
     const triReviewed = { ...fixed, ref: "TRIHOIND264", type: "triIndex", segment: "ln", detectedTri: true, prices: { p11: [1.65], lossP: [1.2], lossC: [1.18], lossV: [1.13], accessP: [0.25], accessC: [0.05], accessV: [0.015], mfrr: [0.002], q: [0.025] } };
     expect((await energy("save", { ...review, id: tri, revision: 1, review: triReviewed })).status).toBe(200);
-    expect((await resultOf(energy("catalog", undefined, sales))).ln).toEqual([{ ...triReviewed, campaignB: false }]);
+    expect((await resultOf(energy("catalog", undefined, sales))).ln).toEqual([{ ...triReviewed, id: tri, campaignB: false }]);
     await resultOf(request("users/delete", { id: 4 }));
     expect((await chat("overview", undefined, call)).status).toBe(401);
     expect((await energy("catalog", undefined, call)).status).toBe(401);

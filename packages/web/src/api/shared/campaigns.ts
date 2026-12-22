@@ -62,8 +62,9 @@ export function publicationError(r: Review) {
   }
   return null;
 }
-export function campaignCatalog(rows: { review: Review }[], today = portugalDate()) {
-  const result = { lr: [] as Review[], ln: [] as Review[], lc: [] as Review[], gr: [] as Review[], gn: [] as Review[] };
-  for (const { review: r } of rows) if (r.type !== "consult" && (!r.start || r.start <= today) && r.end >= today && !publicationError(r)) result[r.segment].push({ ...r, campaignB: isCampaignB(r) });
+export function campaignCatalog(rows: { id: string; review: Review }[], today = portugalDate()) {
+  type Campaign = Review & { id: string };
+  const result = { lr: [] as Campaign[], ln: [] as Campaign[], lc: [] as Campaign[], gr: [] as Campaign[], gn: [] as Campaign[] };
+  for (const { id, review: r } of rows) if (r.type !== "consult" && (!r.start || r.start <= today) && r.end >= today && !publicationError(r)) result[r.segment].push({ ...r, id, campaignB: isCampaignB(r) });
   return result;
 }

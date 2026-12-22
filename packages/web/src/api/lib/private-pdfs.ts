@@ -13,7 +13,7 @@ export function privatePdfStorage() {
   const s3 = new S3Client({ endpoint, region: "auto", credentials: { accessKeyId, secretAccessKey }, requestChecksumCalculation: "WHEN_REQUIRED", responseChecksumValidation: "WHEN_REQUIRED" });
   return {
     uploadUrl: (Key: string, size: number) => getSignedUrl(s3, new PutObjectCommand({ Bucket, Key, ContentType: PDF_TYPE, ContentLength: size }), { expiresIn: 180, signableHeaders: new Set(["content-type", "content-length"]) }),
-    downloadUrl: (Key: string, name: string) => getSignedUrl(s3, new GetObjectCommand({ Bucket, Key, ResponseContentType: "application/octet-stream", ResponseContentDisposition: `attachment; filename="documento.pdf"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}`, ResponseCacheControl: "private, no-store" }), { expiresIn: 60 }),
+    downloadUrl: (Key: string, name: string, inline = false) => getSignedUrl(s3, new GetObjectCommand({ Bucket, Key, ResponseContentType: inline ? PDF_TYPE : "application/octet-stream", ResponseContentDisposition: `${inline ? "inline" : "attachment"}; filename="documento.pdf"; filename*=UTF-8''${encodeURIComponent(name).replace(/['()*]/g, c => `%${c.charCodeAt(0).toString(16)}`)}`, ResponseCacheControl: "private, no-store" }), { expiresIn: 60 }),
     read: async (Key: string, size: number) => {
       const result = await s3.send(new GetObjectCommand({ Bucket, Key }), { abortSignal: AbortSignal.timeout(8000) });
       if (!result.Body || result.ContentLength !== size || size > MAX_PDF_BYTES || size < 5) {

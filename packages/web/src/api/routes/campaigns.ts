@@ -26,7 +26,7 @@ const find = async (id: string) => {
 
 export const campaigns = {
   catalog: authed.handler(async () => {
-    const rows = await db.select({ review: table.review }).from(table).where(and(eq(table.state, "published"), isNotNull(table.objectKey)));
+    const rows = await db.select({ id: table.id, review: table.review }).from(table).where(and(eq(table.state, "published"), isNotNull(table.objectKey)));
     return campaignCatalog(rows);
   }),
   list: authed.handler(async ({ context }) => {
@@ -100,9 +100,9 @@ export const campaigns = {
     const [row] = await db.update(table).set({ state: "archived" }).where(and(eq(table.id, input.id), eq(table.state, "published"))).returning({ id: table.id });
     if (!row) throw conflict();
   }),
-  download: authed.input(target).handler(async ({ input, context }) => {
+  download: authed.input(target.extend({ inline: z.boolean().optional() })).handler(async ({ input, context }) => {
     const row = await find(input.id);
     if (!row.objectKey || row.state === "draft" && context.user.role !== "admin") throw missing();
-    try { return { url: await privatePdfStorage().downloadUrl(row.objectKey, row.filename) }; } catch { throw storageError(); }
+    try { return { url: await privatePdfStorage().downloadUrl(row.objectKey, row.filename, input.inline) }; } catch { throw storageError(); }
   }),
 };

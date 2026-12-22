@@ -21,6 +21,7 @@ input,select{width:100%;padding:9px;border:1px solid var(--bd);border-radius:8px
 .row.best{border:2px solid var(--g)}
 .top{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;align-items:baseline}
 .nm{font-weight:600}.ref{color:var(--mu);font-size:12px}
+.sheet{border:1px solid var(--bd);border-radius:6px;padding:3px 7px;background:var(--bg);color:var(--tx);font:inherit;font-weight:600;cursor:pointer}.sheet:hover{background:var(--gl)}.sheet:focus-visible{outline:2px solid var(--g);outline-offset:2px}
 .bar{height:8px;border-radius:4px;background:var(--bd);margin:8px 0 6px;overflow:hidden}.bar i{display:block;height:100%;background:var(--g)}
 .meta{display:flex;gap:14px;flex-wrap:wrap;font-size:13px;color:var(--mu)}
 .sv{color:var(--g);font-weight:700}.ex{color:var(--bad);font-weight:700}
@@ -172,10 +173,10 @@ if(!rs.length){$('out').textContent=hasTri&&!o.omTri.every(Number.isFinite)?'Ind
 const mx=Math.max(...rs.map(r=>r.y1),cy),b=rs[0],sv=cy-b.y1;LAST={o,cur,cy,rs,seg,dual,gasR,oG,gcur,curL};detOpts(rs);$('dl').style.display='inline-block';$('save-proposal').style.display='inline-block';
 let h=`<div class="verdict">${cur<=0?`<div class="big">Mais barata: ${esc(b.c.n)}${dual?' + '+esc(gasR.c.n):''}</div><div>Custa ${eur(b.y1)}/ano. ${dual?'Indica os valores atuais de luz e gás para ver a poupança conjunta.':'Indica o valor atual para ver a poupança.'}</div>`:sv>0?`<div class="big">Compensa mais: ${esc(b.c.n)}${dual?' + '+esc(gasR.c.n):''}</div><div>Poupas <b>${eur(sv)}/ano</b> (${eur(sv/12)}/mês) face aos ${eur(cur)} que pagas por fatura${b.bo?' – já com o bónus do 1.º ano':''}.</div>`:`<div class="big">O teu contrato atual já é mais barato</div><div>A melhor campanha (${esc(b.c.n)}${dual?' + '+esc(gasR.c.n):''}) custaria ${eur(b.y1-cy)}/ano a mais.</div>`}</div>`;
 rs.forEach((r,i)=>{const d=cy-r.y1,s2=cy-r.yn;
-h+=`<div class="row${i?'':' best'}"><div class="top"><span><span class="nm">${i+1}. ${lnk(r.c)}</span>${i?'':'<span class="tag">Melhor</span>'}<br><span class="ref">${esc(r.c.r)} · ${esc(r.c.f)}${dual?' · gás: '+esc(gasR.c.r):''}${r.c.t?' · '+r.c.t:''}</span></span><span class="nm">${eur(r.cost-(r.bl||[]).reduce((a,x)=>a+x.p,0))} / fatura${(r.bl||[]).length?' (com bónus)':''}</span></div>
+h+=`<div class="row${i?'':' best'}"><div class="top"><span><span class="nm">${i+1}. ${lnk(r.c)}</span>${i?'':'<span class="tag">Melhor</span>'}<br><span class="ref">${esc(r.c.r)} ${sheetButton(r.c)}${dual?' · gás: '+esc(gasR.c.r):''}${r.c.t?' · '+r.c.t:''}</span></span><span class="nm">${eur(r.cost-(r.bl||[]).reduce((a,x)=>a+x.p,0))} / fatura${(r.bl||[]).length?' (com bónus)':''}</span></div>
 <div class="bar"><i style="width:${Math.max(3,r.y1/mx*100)}%"></i></div>
 <div class="meta"><span>1.º ano: <b>${eur(r.y1)}</b></span><span>2.º ano: ${eur(r.y2)}</span>${r.bo2>0&&r.yn!==r.y2?`<span>Depois: ${eur(r.yn)}/ano</span>`:''}<span class="${d>0?'sv':'ex'}">${d>0?'Poupas '+eur(d):'+'+eur(-d)}/ano</span>${r.bo?`<span>Bónus: ${(r.bl||[]).map(b=>eur(b.p)+' × '+b.n+' faturas').join(' + ')} (1.º ano ${eur(r.bo)})</span>`:''}${r.bo&&s2<=0?'<span class="ex">sem bónus deixa de compensar</span>':''}</div></div>`});
-$('out').className=cur<=0?'nocur':'';$('out').innerHTML=(tsMsg?`<div class="card note">${tsMsg}</div>`:'')+(resDual&&tsOn&&o.esc>1?'<div class="card note">Tarifa social de gás: só se aplica aos escalões 1 e 2.</div>':'')+(dual?`<div class="card note">Gás Dual: ${lnk(gasR.c)} – ${eur(gasR.cost)} por fatura (atual ${eur(gcur)}). Os valores abaixo somam luz + gás.</div>`:'')+h;
+$('out').className=cur<=0?'nocur':'';$('out').innerHTML=(tsMsg?`<div class="card note">${tsMsg}</div>`:'')+(resDual&&tsOn&&o.esc>1?'<div class="card note">Tarifa social de gás: só se aplica aos escalões 1 e 2.</div>':'')+(dual?`<div class="card note">Gás Dual: ${lnk(gasR.c)} ${sheetButton(gasR.c,'Ver ficha de gás')} – ${eur(gasR.cost)} por fatura (atual ${eur(gcur)}). Os valores abaixo somam luz + gás.</div>`:'')+h;
 $('nt').textContent=buildObs(o,rs,dual,gasR,oG);}
 function buildObs(o,rs,dual,gasR,oG){const g=o.seg[0]=='g',cs=rs.map(r=>r.c),all=dual&&gasR?[...cs,gasR.c]:cs,L=[],add=t=>{if(t&&!L.includes(t))L.push(t)},fd=d=>d.split('-').reverse().join('/');
 add('Valores sem IVA, taxas e impostos, com base nas fichas das campanhas apresentadas.');
@@ -214,7 +215,7 @@ const th=()=>{d.setFillColor(0,164,67);d.rect(14,y-5,182,7,'F');d.setTextColor(2
 th();PL.forEach((r,i)=>{if(y>270){d.addPage();hdr();y=44;th()}
 const dd=L.cy-r.y1;if(i%2==0){d.setFillColor(246,248,246);d.rect(14,y-4.5,182,10.5,'F')}
 d.setTextColor(20,35,26);d.setFont('helvetica',i?'normal':'bold');d.setFontSize(9);d.text(String(L.rs.indexOf(r)+1),16,y);{const nm=d.splitTextToSize(r.c.n+(L.dual?' + gás':''),70)[0],u=campUrl(r.c);if(u){d.setTextColor(0,102,204);d.textWithLink(nm,22,y,{url:u});d.setTextColor(20,35,26)}else d.text(nm,22,y)}
-d.setFontSize(7);d.setTextColor(92,107,98);d.text(r.c.r+' · '+r.c.f+(r.bo?' · bónus '+eur(r.bo):''),22,y+3.8);
+d.setFontSize(7);d.setTextColor(92,107,98);d.text(r.c.r+(r.bo?' · bónus '+eur(r.bo):''),22,y+3.8);
 d.setFontSize(9);d.setTextColor(20,35,26);d.text(eur(cbf(r)),106,y,{align:'right'});d.text(eur(r.y1),150,y,{align:'right'});d.text(eur(r.y2),172,y,{align:'right'});
 d.setFont('helvetica','bold');dd>0?d.setTextColor(0,140,56):d.setTextColor(192,57,43);{const mm=L.cur-cbf(r);d.text(L.dual&&L.cur<=0?'–':(mm>=0?'':'+')+eur(Math.abs(mm)),129,y,{align:'right'})}d.text(L.dual&&L.cur<=0?'–':(dd>0?'':'+')+eur(Math.abs(dd)),194,y,{align:'right'});y+=10.5});
 d.addPage();hdr();y=44;d.setFont('helvetica','bold');d.setFontSize(14);d.setTextColor(20,35,26);d.text('Detalhe da poupança – campanha '+(ONE?'escolhida':'recomendada'),14,y);y+=9;
@@ -271,6 +272,11 @@ const disponivel=c=>ativa(c)&&(!c.campaignB||$('cb').checked);
 let D={lr:[],ln:[],lc:[],gr:[],gn:[]}, LAST=null, DETREF='', CATSTATE='loading';
 const esc=s=>String(s).replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
 const lnk=c=>esc(c.n),campUrl=()=>'';
+const sheetButton=(c,label='Ver ficha')=>c.id?`<button class="sheet" type="button" data-campaign="${esc(c.id)}" aria-label="${label}: ${esc(c.n)}">${label}</button>`:'';
+$('out').addEventListener('click',e=>{
+  const button=e.target.closest('button[data-campaign]');
+  if(button)parent.postMessage({type:'rz-simulator-campaign',id:button.dataset.campaign},new URL(document.baseURI).origin);
+});
 
 // The host sends only theme and, for RES/NEG, the authenticated published catalogue.
 window.addEventListener('message', ev => {
@@ -278,7 +284,7 @@ window.addEventListener('message', ev => {
   if (ev.data.theme === 'dark' || ev.data.theme === 'light') document.documentElement.dataset.theme = ev.data.theme;
   if(!['loading','ready','error'].includes(ev.data.status))return;
   CATSTATE=ev.data.status;
-  D=Object.fromEntries(['lr','ln','lc','gr','gn'].map(k=>[k,Array.isArray(ev.data.catalog?.[k])&&CATSTATE==='ready'?ev.data.catalog[k].map(r=>({...r,n:r.name,r:r.ref,f:'Ver ficha',val:r.end})):[]]));
+  D=Object.fromEntries(['lr','ln','lc','gr','gn'].map(k=>[k,Array.isArray(ev.data.catalog?.[k])&&CATSTATE==='ready'?ev.data.catalog[k].map(r=>({...r,n:r.name,r:r.ref,val:r.end})):[]]));
   run();
 });
 document.querySelectorAll('input,select').forEach(el=>{if(el.id!=='detSel')el.addEventListener('input',run);});

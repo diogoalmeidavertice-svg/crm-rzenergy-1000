@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useSearch } from "wouter";
 import { Calculator, RefreshCw } from "lucide-react";
 import { useTheme } from "../components/theme";
@@ -6,7 +6,7 @@ import { useCatalog } from "../queries/campaigns";
 import { useClient } from "../queries/clients";
 import { useMe } from "../components/me";
 import { saveClientSimulation } from "../queries/client-simulations";
-import { errorMessage } from "../lib/api";
+import { client, errorMessage } from "../lib/api";
 import proposalBridge from "../simulators/proposal-bridge.js?raw";
 
 interface Customer {
@@ -48,6 +48,7 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
   const [failure, setFailure] = useState(false);
   const [height, setHeight] = useState(800);
   const [loaded, onLoaded] = useState(false);
+  const [sheet, setSheet] = useState<{ id: string; name: string; ref: string } | null>(null);
   const catalog = useCatalogForFrame(medem);
   const status = catalog.isError ? "error" : catalog.isPending ? "loading" : "ready";
   useEffect(() => {
@@ -66,6 +67,11 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
       if (!sender || e.origin !== "null" || e.source !== sender) return;
       if (e.data?.type === "rz-simulator-height") {
         if (typeof e.data.height === "number" && Number.isFinite(e.data.height) && e.data.height > 80) setHeight(Math.min(32000, Math.ceil(e.data.height)));
+        return;
+      }
+      if (!medem && visible && e.data?.type === "rz-simulator-campaign" && typeof e.data.id === "string" && status === "ready" && catalog.data) {
+        const match = Object.values(catalog.data).flat().find(item => item.id === e.data.id);
+        if (match) setSheet({ id: match.id, name: match.name, ref: match.ref });
         return;
       }
       if (e.data?.type !== "rz-simulator-pdf" || !customer || pending.current) return;
@@ -98,12 +104,42 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
     };
     window.addEventListener("message", handle);
     return () => window.removeEventListener("message", handle);
-  }, [customer, medem]);
+  }, [customer, medem, visible, status, catalog.data]);
   return <div hidden={!visible}>
     {status === "error" && !medem && <button type="button" onClick={() => void catalog.refetch()} className="mb-2 inline-flex items-center gap-2 text-sm font-semibold text-primary"><RefreshCw className="size-4" /> Voltar a consultar campanhas</button>}
     {failure ? <p role="alert" className="rounded-xl border border-border p-4">Não foi possível abrir {title}. Recarregue a página.</p> : !source ? <output className="block p-4 text-sm text-muted-foreground">A abrir {title}…</output> :
       <iframe ref={frame} title={title} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" srcDoc={source} onLoad={() => onLoaded(true)} className="block w-full rounded-xl border border-border bg-card" style={{ height }} />}
+    {sheet && <CampaignSheet key={sheet.id} sheet={sheet} onClose={() => setSheet(null)} />}
   </div>;
+}
+
+function CampaignSheet({ sheet, onClose }: { sheet: { id: string; name: string; ref: string }; onClose: () => void }) {
+  const title = useId();
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [result, setResult] = useState<{ url: string } | { error: string } | null>(null);
+  const [attempt, retry] = useState(0);
+  useEffect(() => { dialog.current?.showModal(); }, []);
+  useEffect(() => {
+    let current = true;
+    void client.campaigns.download({ id: sheet.id, inline: true }).then(
+      data => { if (current) setResult(data); },
+      error => { if (current) setResult({ error: errorMessage(error) }); },
+    );
+    return () => { current = false; };
+  }, [sheet.id, attempt]);
+  return <dialog ref={dialog} onClose={onClose} aria-labelledby={title} className="m-auto w-[min(960px,calc(100%-1.5rem))] max-w-none rounded-xl border border-border bg-card p-4 text-foreground backdrop:bg-black/55">
+    <header className="mb-3 flex flex-wrap items-start justify-between gap-3">
+      <div><h2 id={title} className="text-lg font-bold">{sheet.name}</h2><p className="text-sm text-muted-foreground">Ficha de campanha · {sheet.ref}</p></div>
+      <form method="dialog"><button className="rounded-lg border border-border px-3 py-2 text-sm font-semibold hover:bg-muted">Fechar</button></form>
+    </header>
+    {!result ? <output className="block text-sm">A abrir a ficha…</output> : "error" in result ? <div className="space-y-2">
+      <p role="alert" className="text-sm text-destructive">{result.error}</p>
+      <button type="button" className="text-sm font-semibold text-primary underline" onClick={() => { setResult(null); retry(x => x + 1); }}>Tentar novamente</button>
+    </div> : <>
+      <a href={result.url} target="_blank" rel="noopener noreferrer" className="mb-2 inline-block text-sm font-semibold text-primary underline">Abrir PDF num novo separador</a>
+      <iframe src={result.url} title={`PDF da campanha ${sheet.ref}`} referrerPolicy="no-referrer" className="h-[68dvh] w-full rounded-lg border border-border" />
+    </>}
+  </dialog>;
 }
 
 function useCatalogForFrame(medem: boolean) {

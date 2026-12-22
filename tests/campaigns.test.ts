@@ -8,7 +8,7 @@ test("catalogue uses Lisbon validity, compatible segments and fully reviewed row
   const rows = [fixture, { ...fixture, end: "2026-11-30" }, { ...fixture, start: "2027-01-01" },
     { ...fixture, type: "consult" as const }, { ...fixture, ref: "TRIHOIND264" }, { ...fixture, detectedTri: true },
     { ...fixture, segment: "gn" as const }, { ...fixture, prices: { ...fixture.prices, v: [0.13] } }];
-  expect(campaignCatalog(rows.map(review => ({ review })), "2026-12-31")).toEqual({ lr: [{ ...fixture, campaignB: false }], ln: [], lc: [], gr: [], gn: [] });
+  expect(campaignCatalog(rows.map((review, i) => ({ id: `campaign-${i}`, review })), "2026-12-31")).toEqual({ lr: [{ ...fixture, id: "campaign-0", campaignB: false }], ln: [], lc: [], gr: [], gn: [] });
   expect(portugalDate(new Date("2026-06-30T23:20:00Z"))).toBe("2026-07-01");
   expect(publicationError({ ...fixture, service: 0 })).toMatch(/mensalidade/);
   expect(publicationError({ ...fixture, service: 3 })).toMatch(/Complete/);
@@ -36,7 +36,7 @@ test("Campaign B is explicit, with a fallback only for the known legacy referenc
     { ...fixture, campaignB: true, end: "2026-11-30" },
     { ...fixture, campaignB: true, type: "consult" },
   ];
-  const catalog = campaignCatalog(rows.map(review => ({ review })), "2026-12-31");
+  const catalog = campaignCatalog(rows.map((review, i) => ({ id: `campaign-${i}`, review })), "2026-12-31");
   expect(catalog.lr.map(({ ref, campaignB }) => [ref, campaignB])).toEqual([["MCASA264B100", true], ["MCASA264B100", false], ["ANOTHER", true], ["BONUS100", false]]);
   expect(catalog.lr[3]?.bonus).toEqual({ total: 100, per: 10 });
 });
@@ -52,5 +52,5 @@ test("tri-hourly indexed campaigns need confirmed power, access and losses by pe
   expect(publicationError(priced)).toBeNull();
   expect(publicationError({ ...priced, prices: { ...priced.prices, lossV: [0] } })).toMatch(/vazio/);
   expect(publicationError({ ...priced, segment: "gn" })).toMatch(/segmento/);
-  expect(campaignCatalog([{ review: { ...priced, type: "consult" } }, { review: priced }], "2026-12-31").lr).toEqual([{ ...priced, campaignB: false }]);
+  expect(campaignCatalog([{ id: "consult", review: { ...priced, type: "consult" } }, { id: "priced", review: priced }], "2026-12-31").lr).toEqual([{ ...priced, id: "priced", campaignB: false }]);
 });
