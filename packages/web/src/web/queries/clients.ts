@@ -17,6 +17,9 @@ export function useClients(f: ClientFilters) {
     orpc.clients.list.queryOptions({ input: f, placeholderData: keepPreviousData }),
   );
 }
+export function useClientBatchOptions() {
+  return useQuery(orpc.clients.batchOptions.queryOptions());
+}
 export function useClientOptions() {
   return useQuery(orpc.clients.options.queryOptions());
 }

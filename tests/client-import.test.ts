@@ -39,6 +39,7 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     const { signSession } = await import("../packages/web/src/api/lib/session");
     const admin = await signSession(1, 0);
     const sales = await signSession(3, 0);
+    const call = await signSession(4, 0);
     const request = (path: string, input: unknown, token = admin) => app.request(`/api/rpc/${path}`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -108,7 +109,32 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     const batches = (await (await request("clientImport/listBatches", undefined)).json()).json;
     expect(batches).toHaveLength(4);
     expect(batches.find((b: { id: string }) => b.id === first.batch.id)).toMatchObject({ name: "BTN Negocio - Esposende", importedCount: 132 });
-    expect((await request("clients/list", { importBatchId: last.batch.id }, sales)).status).toBe(403);
+    const jsonOf = async (path: string, input?: unknown, token = admin) => {
+      const response = await request(path, input, token);
+      expect(response.status).toBe(200);
+      return (await response.json()).json;
+    };
+    expect((await request("clients/batchOptions", undefined, "")).status).toBe(401);
+    expect((await request("clientImport/listBatches", undefined, call)).status).toBe(403);
+    expect((await jsonOf("clients/batchOptions")).map(({ id }: { id: string }) => id))
+      .toEqual(batches.map(({ id }: { id: string }) => id));
+    expect((await jsonOf("clients/batchOptions", undefined, call)).map(({ id }: { id: string }) => id))
+      .toEqual(batches.map(({ id }: { id: string }) => id));
+    expect(await jsonOf("clients/batchOptions", undefined, sales)).toEqual([]);
+    const batchFilter = { importBatchId: last.batch.id };
+    expect(await jsonOf("clients/list", batchFilter, sales)).toMatchObject({ total: 0, items: [] });
+    expect(await jsonOf("clients/list", { ...batchFilter, ownerId: 2 }, call)).toMatchObject({ total: 132 });
+    expect(await jsonOf("clients/list", { ...batchFilter, search: "not-present" }, call)).toMatchObject({ total: 0 });
+    const salesClient = sqlite.query<{ id: number }, [string]>("SELECT id FROM clients WHERE import_batch_id = ? AND owner_id = 2 LIMIT 1").get(last.batch.id)!;
+    expect((await request("clients/assign", { ids: [salesClient.id], ownerId: 3 })).status).toBe(200);
+    expect(await jsonOf("clients/batchOptions", undefined, sales))
+      .toEqual([{ id: last.batch.id, name: last.batch.name, createdAt: expect.anything() }]);
+    expect(await jsonOf("clients/list", { ...batchFilter, ownerId: 2 }, sales)).toMatchObject({
+      total: 1, items: [expect.objectContaining({ id: salesClient.id, ownerId: 3 })],
+    });
+    expect(await jsonOf("clients/list", { importBatchId: first.batch.id }, sales)).toMatchObject({ total: 0, items: [] });
+    expect((await request("clients/assign", { ids: [salesClient.id], ownerId: 2 })).status).toBe(200);
+    expect(await jsonOf("clients/batchOptions", undefined, sales)).toEqual([]);
     const filtered = (await (await request("clients/list", { importBatchId: last.batch.id, ownerId: 2 })).json()).json;
     expect(filtered.total).toBe(82);
     expect(filtered.items.every((r: { name: string }) => r.name.startsWith("include-all-"))).toBe(true);
@@ -195,7 +221,6 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     expect(remaining.map((b: { id: string }) => b.id).sort()).toEqual(batches.map((b: { id: string }) => b.id)
       .filter((id: string) => id !== first.batch.id && id !== last.batch.id).sort());
 
-    const call = await signSession(4, 0);
     const inactive = await signSession(5, 0);
     const chat = (action: string, input?: unknown, token = admin) => request(`chat/${action}`, input, token);
     const resultOf = async (response: Promise<Response>) => {
@@ -239,7 +264,7 @@ test("CRM integration: named imports, Call Center permissions, shared templates,
     expect(await resultOf(request("events/list", range, call))).toEqual([expect.objectContaining({ id: otherEventId, clientId: null })]);
     for (const [path, input] of [
       ["clients/delete", { id: otherClientId }], ["clients/deleteSelected", { ids: [otherClientId] }], ["clients/assign", { ids: [otherClientId], ownerId: 4 }],
-      ["clients/list", { importBatchId: first.batch.id }], ["events/delete", { id: otherEventId }],
+      ["events/delete", { id: otherEventId }],
       ["reports/create", { clientId: otherClientId, status: "em_espera", text: "Teste" }],
       ["events/scheduleContact", { clientId: otherClientId, date: editEvent.date, time: editEvent.time }],
       ["clientSimulations/list", { clientId: otherClientId }], ["proposals/create", { clientId: otherClientId, attemptId: crypto.randomUUID() }],

@@ -8,7 +8,7 @@ import { ServiceChips, Spinner, StatusBadge } from "../components/status";
 import { useMe } from "../components/me";
 import { useFeedback } from "../components/feedback";
 import { ClientFormModal } from "../components/client-form";
-import { useAssignClients, useClientImportBatches, useClients, useDeleteClient, useDeleteSelectedClients, type ClientFilters } from "../queries/clients";
+import { useAssignClients, useClientBatchOptions, useClients, useDeleteClient, useDeleteSelectedClients, type ClientFilters } from "../queries/clients";
 import { useUserOptions } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { SERVICES, SERVICE_LABEL, STATUSES, STATUS_LABEL, type ClientStatus, type Service } from "../../api/shared/constants";
@@ -23,13 +23,13 @@ export default function ClientsPage() {
   const [params, setParams] = useSearchParams();
   const assignment = isAdmin ? params.get("atribuicao") ?? "" : "";
   const ownerFilter = assignment === "pendente" || (/^[1-9]\d*$/.test(assignment) && Number.isSafeInteger(Number(assignment))) ? assignment : "";
-  const batchFilter = isAdmin ? importBatchId.safeParse(params.get("base")).data ?? "" : "";
+  const batchFilter = importBatchId.safeParse(params.get("base")).data ?? "";
   const [filters, setFilters] = useState<ClientFilters>({ search: "", status: null, service: null, page: 1 });
   const [openId, setOpenId] = useState<number | null>(null);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [assignTo, setAssignTo] = useState<string>("");
   const list = useClients({ ...filters, unassigned: ownerFilter === "pendente", ownerId: ownerFilter && ownerFilter !== "pendente" ? Number(ownerFilter) : undefined, importBatchId: batchFilter || undefined });
-  const batches = useClientImportBatches(isAdmin);
+  const batches = useClientBatchOptions();
   const users = useUserOptions();
   const del = useDeleteClient();
   const deleteSelected = useDeleteSelectedClients();
@@ -213,16 +213,17 @@ export default function ClientsPage() {
               {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
             </select>
           )}
-          {isAdmin && (batchFilter || !!batches.data?.length) && (
-            <select aria-label="Filtrar por base importada" className="field w-full sm:w-56" value={batchFilter}
-              onChange={(e) => setUrlFilter("base", e.target.value)}>
-              <option value="">Todas as bases importadas</option>
-              {batchFilter && !batches.data?.some((batch) => batch.id === batchFilter) && (
-                <option value={batchFilter}>{batches.isPending ? "A carregar base…" : "Base indisponível"}</option>
-              )}
-              {(batches.data ?? []).map((batch) => <option key={batch.id} value={batch.id}>{batch.name} · {batch.createdAt.toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Lisbon" })}</option>)}
-            </select>
-          )}
+          <select aria-label="Filtrar por base de dados" className="field w-full sm:w-56" value={batchFilter}
+            onChange={(e) => setUrlFilter("base", e.target.value)}>
+            <option value="">Todas as bases de dados</option>
+            {batchFilter && !batches.data?.some((batch) => batch.id === batchFilter) && (
+              <option value={batchFilter}>{batches.isPending ? "A carregar base…" : "Base indisponível"}</option>
+            )}
+            {!batchFilter && !batches.data?.length && (
+              <option disabled>{batches.isPending ? "A carregar bases…" : batches.isError ? "Não foi possível carregar as bases" : "Sem bases disponíveis"}</option>
+            )}
+            {(batches.data ?? []).map((batch) => <option key={batch.id} value={batch.id}>{batch.name} · {batch.createdAt.toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Lisbon" })}</option>)}
+          </select>
         </div>
         {hasFilters && (
           <Button

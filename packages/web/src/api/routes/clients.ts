@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, asc, count, desc, eq, inArray, isNull, like, or, type SQL } from "drizzle-orm";
+import { and, asc, count, desc, eq, exists, inArray, isNull, like, or, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import * as T from "../database/schema";
@@ -76,10 +76,8 @@ export const clients = {
       const conds: SQL[] = [];
       const scope = clientScope(context.user);
       if (scope) conds.push(scope);
-      if (input.importBatchId && context.user.role !== "admin")
-        throw new ORPCError("FORBIDDEN", { message: "Sem permissão para consultar bases importadas." });
+      if (input.importBatchId) conds.push(eq(T.clients.importBatchId, input.importBatchId));
       if (context.user.role === "admin") {
-        if (input.importBatchId) conds.push(eq(T.clients.importBatchId, input.importBatchId));
         if (input.unassigned) conds.push(isNull(T.clients.ownerId));
         else if (input.ownerId !== undefined) conds.push(eq(T.clients.ownerId, input.ownerId));
       }
@@ -130,6 +128,17 @@ export const clients = {
         pages,
       };
     }),
+
+  /** Apenas os dados necessários ao filtro; o histórico de importações é reservado a admins. */
+  batchOptions: authed.handler(({ context }) => {
+    const batches = T.clientImportBatches;
+    const hasVisibleClients = exists(db.select({ id: T.clients.id }).from(T.clients)
+      .where(and(eq(T.clients.importBatchId, batches.id), clientScope(context.user))));
+    return db.select({ id: batches.id, name: batches.name, createdAt: batches.createdAt })
+      .from(batches)
+      .where(context.user.role === "admin" ? undefined : hasVisibleClients)
+      .orderBy(desc(batches.createdAt), desc(batches.id));
+  }),
 
   /** Lista leve para seletores (respeita permissões). */
   options: authed.handler(async ({ context }) => {

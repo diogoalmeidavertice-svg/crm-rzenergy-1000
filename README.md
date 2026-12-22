@@ -23,6 +23,8 @@ Variáveis de ambiente (`.env`): ligação à base de dados e `JWT_SECRET`.
 
 No primeiro acesso, o ecrã de login pede para criar a conta de Administrador.
 
+Na aba **Clientes**, todos os perfis podem filtrar por base de dados importada, sem alterar os clientes a que têm acesso. A importação e a gestão das bases continuam reservadas ao Administrador.
+
 ## Pedir Propostas
 
 Os três perfis podem enviar pedidos para um CRM externo apenas a partir de fichas atribuídas ao próprio utilizador. A regra também se aplica ao Administrador. Consulte [o contrato da integração](INTEGRACAO-PROPOSTAS.md) antes de configurar o destino.
