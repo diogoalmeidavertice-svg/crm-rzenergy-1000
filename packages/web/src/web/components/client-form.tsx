@@ -7,9 +7,11 @@ import { Spinner, StatusBadge } from "./status";
 import { useMe } from "./me";
 import { ClientSimulationPdfs } from "./client-simulation-pdfs";
 import { ProposalAction } from "./proposal-action";
+import { ClientReportAction } from "./client-report-action";
 import { ClientScheduleAction } from "./client-schedule-action";
 import { useFeedback } from "./feedback";
 import { useClient, useCreateClient, useUpdateClient } from "../queries/clients";
+import { useCreateReport } from "../queries/reports";
 import { useUserOptions } from "../queries/users";
 import { errorMessage } from "../lib/api";
 import { formatDateTime } from "../lib/format";
@@ -68,6 +70,7 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
   const users = useUserOptions();
   const create = useCreateClient();
   const update = useUpdateClient();
+  const createReport = useCreateReport();
   const [form, setForm] = useState<Form>(empty(canAssign ? null : me.id));
   const [loadedId, setLoadedId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -110,6 +113,7 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
 
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (create.isPending || update.isPending || createReport.isPending) return;
     setError(null);
     if (isCallCenter && isNew && !form.ownerId) return setError("Escolha um responsável para o cliente.");
     if (!form.name.trim()) return setError("O nome / empresa é obrigatório.");
@@ -127,7 +131,10 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
 
   const open = clientId !== null;
   const loading = !isNew && (detail.isLoading || loadedId !== clientId);
-  const busy = create.isPending || update.isPending;
+  const savingClient = create.isPending || update.isPending;
+  const busy = savingClient || createReport.isPending;
+  const reportClient = detail.data && detail.data.id === clientId && !detail.isError && (isAdmin || detail.data.ownerId === me.id)
+    ? detail.data : undefined;
 
   return (
     <Modal open={open} onClose={onClose} title={isNew ? "Novo cliente" : "Ficha de cliente"} size="lg">
@@ -141,6 +148,11 @@ export function ClientFormModal({ clientId, onClose }: { clientId: number | null
         )
       ) : (
         <>
+          {reportClient && (
+            <ClientReportAction key={reportClient.id} client={{ ...reportClient, status: reportClient.status as ClientStatus }}
+              create={createReport} disabled={savingClient} assignmentChanged={form.ownerId !== reportClient.ownerId}
+              onSaved={(status) => setForm((current) => ({ ...current, status }))} />
+          )}
           <form onSubmit={save}>
             <fieldset className="min-w-0 space-y-4">
             <div>

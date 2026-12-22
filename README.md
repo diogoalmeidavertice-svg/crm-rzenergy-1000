@@ -25,6 +25,8 @@ No primeiro acesso, o ecrã de login pede para criar a conta de Administrador.
 
 Na aba **Clientes**, todos os perfis podem filtrar por base de dados importada, sem alterar os clientes a que têm acesso. A importação e a gestão das bases continuam reservadas ao Administrador.
 
+Na ficha de um cliente guardado, o botão **REPORT** regista o contacto e atualiza o estado sem sair da ficha. Pode também agendar o próximo contacto. Aplicam-se as mesmas permissões da aba **Report**.
+
 ## Pedir Propostas
 
 Os três perfis podem enviar pedidos para um CRM externo apenas a partir de fichas atribuídas ao próprio utilizador. A regra também se aplica ao Administrador. Consulte [o contrato da integração](INTEGRACAO-PROPOSTAS.md) antes de configurar o destino.
