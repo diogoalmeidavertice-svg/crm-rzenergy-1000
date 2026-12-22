@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState, type ComponentPropsWithRef } from "react";
 import { useSearch } from "wouter";
 import { Calculator, RefreshCw } from "lucide-react";
 import { useTheme } from "../components/theme";
@@ -37,6 +37,13 @@ const buildDocument = async (medem: boolean, linked: boolean) => {
 const deliverSimulationPdf = bindSimulationProposal({ medem: ${medem}, linked: ${linked} });
 ${resize}</script></body>`);
 };
+
+function SimulatorDocument({ source, title, ...props }: Omit<ComponentPropsWithRef<"iframe">, "srcDoc" | "title"> & { source: string; title: string }) {
+  const { theme } = useTheme();
+  // Set the theme before first paint; later changes arrive by message so the form stays intact.
+  const [srcDoc] = useState(() => source.replace(/(<html\b[^>]*\bdata-theme=")(?:light|dark)(")/i, `$1${theme}$2`));
+  return <iframe {...props} title={title} srcDoc={srcDoc} />;
+}
 
 function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean; customer?: Customer }) {
   const title = medem ? "Simulador Medem" : "Simulador RES/NEG";
@@ -108,7 +115,7 @@ function Frame({ medem, visible, customer }: { medem: boolean; visible: boolean;
   return <div hidden={!visible}>
     {status === "error" && !medem && <button type="button" onClick={() => void catalog.refetch()} className="mb-2 inline-flex items-center gap-2 text-sm font-semibold text-primary"><RefreshCw className="size-4" /> Voltar a consultar campanhas</button>}
     {failure ? <p role="alert" className="rounded-xl border border-border p-4">Não foi possível abrir {title}. Recarregue a página.</p> : !source ? <output className="block p-4 text-sm text-muted-foreground">A abrir {title}…</output> :
-      <iframe ref={frame} title={title} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" srcDoc={source} onLoad={() => onLoaded(true)} className="block w-full rounded-xl border border-border bg-card" style={{ height }} />}
+      <SimulatorDocument ref={frame} title={title} sandbox="allow-scripts allow-downloads" referrerPolicy="no-referrer" source={source} onLoad={() => onLoaded(true)} className="block w-full rounded-xl border border-border bg-card" style={{ height, visibility: loaded ? "visible" : "hidden" }} />}
     {sheet && <CampaignSheet key={sheet.id} sheet={sheet} onClose={() => setSheet(null)} />}
   </div>;
 }
