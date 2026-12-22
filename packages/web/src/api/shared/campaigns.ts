@@ -12,7 +12,7 @@ export const reviewSchema = z.object({
   name: z.string().trim().max(100), ref: z.string().trim().toUpperCase().regex(/^[A-Z0-9_-]{0,48}$/),
   start: z.union([z.literal(""), z.iso.date()]), end: z.union([z.literal(""), z.iso.date()]),
   segment: z.enum(["lr", "ln", "lc", "gr", "gn"]), type: z.enum(["consult", "fixed", "index", "triIndex", "smart", "gas"]),
-  detectedTri: z.boolean(), campaignB: z.boolean().optional(), service: z.number().min(0).max(200).nullable(),
+  detectedTri: z.boolean(), campaignB: z.boolean().optional(), dualGas: z.boolean().optional(), service: z.number().min(0).max(200).nullable(),
   bonus: z.object({ total: z.number().min(0).max(5000), per: z.number().min(0).max(5000) }).nullable(),
   notes: z.string().trim().max(1500), prices: z.record(priceKey, vector),
 });
@@ -38,6 +38,7 @@ export const portugalDate = (date = new Date()) => new Intl.DateTimeFormat("sv-S
 export function publicationError(r: Review) {
   if (!r.name || !r.ref || !r.end) return "Indique o nome, a referência e a data de fim da validade.";
   if (r.start && r.start > r.end) return "O início da vigência não pode ser posterior ao fim.";
+  if (r.dualGas && (r.segment !== "gr" || r.type !== "gas")) return "Só uma campanha de Gás — Residencial com preços de gás pode ser marcada como Dual.";
   if (r.type === "consult") return null;
   if ((r.detectedTri || isTriReference(r.ref)) && r.type !== "triIndex") return "Selecione o modelo tri-horário indexado ou publique a ficha só para consulta.";
   if ((r.type === "gas") !== r.segment.startsWith("g")) return "O tipo de preço não corresponde ao segmento.";

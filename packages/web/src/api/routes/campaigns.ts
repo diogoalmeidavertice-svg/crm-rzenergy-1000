@@ -1,5 +1,5 @@
 import { ORPCError } from "@orpc/server";
-import { and, desc, eq, isNotNull, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, ne, notExists, sql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../database";
 import { energyCampaigns as table } from "../database/schema";
@@ -11,6 +11,7 @@ const target = z.object({ id: z.uuid() });
 const stage = (id: string) => `rz-campaign-pdfs/stage/${id}`;
 const storageError = () => new ORPCError("SERVICE_UNAVAILABLE", { message: "O armazenamento de fichas não está disponível. Tente novamente." });
 const conflict = () => new ORPCError("CONFLICT", { message: "A ficha foi alterada. Atualize a página antes de continuar." });
+const duplicateDual = () => new ORPCError("CONFLICT", { message: "Já existe uma campanha de gás residencial publicada marcada como Dual. Retire a marcação ou arquive essa campanha antes de marcar outra." });
 const missing = () => new ORPCError("NOT_FOUND", { message: "Ficha não encontrada." });
 const adminWrite = adminOnly.use(({ context, next }) => {
   const site = context.headers.get("sec-fetch-site");
@@ -65,11 +66,19 @@ export const campaigns = {
       const [existing] = await db.select({ id: table.id }).from(table).where(and(eq(table.state, "published"), eq(table.ref, review.ref), ne(table.id, row.id)));
       if (existing) throw new ORPCError("CONFLICT", { message: "Já existe outra ficha publicada com esta referência." });
     }
+    // Keep the uniqueness check and publication in the same SQLite write statement.
+    const dualGuard = input.publish && review.dualGas ? notExists(
+      db.select({ id: table.id }).from(table).where(and(eq(table.state, "published"), ne(table.id, row.id), sql`json_extract(${table.review}, '$.dualGas') = 1`)),
+    ) : undefined;
     try {
       const [updated] = await db.update(table).set({ review, evidence: input.evidence, ref: review.ref, revision: row.revision + 1,
         ...(input.publish && !editingPublished ? { state: "published" as const, publishedAt: new Date().toISOString() } : {}),
-      }).where(and(eq(table.id, row.id), eq(table.state, row.state), eq(table.revision, input.revision))).returning({ id: table.id, revision: table.revision });
-      if (!updated) throw conflict();
+      }).where(and(eq(table.id, row.id), eq(table.state, row.state), eq(table.revision, input.revision), dualGuard)).returning({ id: table.id, revision: table.revision });
+      if (!updated) {
+        const latest = await find(row.id);
+        if (dualGuard && latest.revision === row.revision && latest.state === row.state) throw duplicateDual();
+        throw conflict();
+      }
       return updated;
     } catch (e) {
       if (String(e).includes("UNIQUE constraint")) throw new ORPCError("CONFLICT", { message: "Já existe uma ficha publicada com esta referência." });
