@@ -1,8 +1,9 @@
-export const STATUSES = ["em_espera", "em_tratamento", "adjudicado", "nao_adjudicado"] as const;
+export const STATUSES = ["em_espera", "em_tratamento", "em_negociacao", "adjudicado", "nao_adjudicado"] as const;
 export type ClientStatus = (typeof STATUSES)[number];
 export const STATUS_LABEL: Record<ClientStatus, string> = {
   em_espera: "Em espera",
   em_tratamento: "Em tratamento",
+  em_negociacao: "Em Negociação",
   adjudicado: "Adjudicado",
   nao_adjudicado: "Não Adjudicado",
 };

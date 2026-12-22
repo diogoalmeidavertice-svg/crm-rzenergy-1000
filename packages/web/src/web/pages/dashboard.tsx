@@ -13,7 +13,7 @@ import { CLIENT_CONTACT_TITLE, STATUSES, STATUS_LABEL, type ClientStatus } from 
 const number = new Intl.NumberFormat("pt-PT");
 const shortDate = new Intl.DateTimeFormat("pt-PT", { day: "numeric", month: "short" });
 const stateColor: Record<ClientStatus, string> = {
-  em_espera: "bg-slate-400", em_tratamento: "bg-amber-400", adjudicado: "bg-emerald-500", nao_adjudicado: "bg-red-400",
+  em_espera: "bg-slate-400", em_tratamento: "bg-amber-400", em_negociacao: "bg-sky-500", adjudicado: "bg-emerald-500", nao_adjudicado: "bg-red-400",
 };
 
 function SectionHeader({ title, subtitle, to, label }: { title: string; subtitle: string; to?: string; label?: string }) {

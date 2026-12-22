@@ -5,12 +5,14 @@ import { Flame, Sun, Zap } from "lucide-react";
 const STYLE: Record<ClientStatus, string> = {
   em_espera: "bg-slate-500/10 text-slate-600 dark:text-slate-300 ring-slate-500/20",
   em_tratamento: "bg-amber-400/15 text-amber-700 dark:text-amber-300 ring-amber-500/25",
+  em_negociacao: "bg-sky-500/10 text-sky-700 dark:text-sky-300 ring-sky-500/25",
   adjudicado: "bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 ring-emerald-500/25",
   nao_adjudicado: "bg-red-500/10 text-red-700 dark:text-red-300 ring-red-500/25",
 };
 const DOT: Record<ClientStatus, string> = {
   em_espera: "bg-slate-400",
   em_tratamento: "bg-amber-400",
+  em_negociacao: "bg-sky-500",
   adjudicado: "bg-emerald-500",
   nao_adjudicado: "bg-red-500",
 };

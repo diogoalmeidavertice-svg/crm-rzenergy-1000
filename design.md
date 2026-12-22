@@ -2,7 +2,7 @@
 
 - **Marca**: logótipo RZEnergy (`/brand/rzenergy-logo.png`, versão escura `/brand/rzenergy-logo-dark.png`) no topo e no login; selo Iberdrola (`/brand/iberdrola.png`) no login e no rodapé.
 - **Cores**: teal `#14A39A` (destaque/primária), cinzento escuro `#33373D` (texto), laranja `#F39222` e azul `#1BA3E0` (secundárias). Gradiente da marca teal→azul→laranja usado em linhas finas e no "raio".
-- **Estados**: Em espera cinzento, Em tratamento amarelo, Adjudicado verde, Não Adjudicado vermelho (etiquetas pill com ponto).
+- **Estados**: Em espera cinzento, Em tratamento amarelo, Em Negociação azul, Adjudicado verde, Não Adjudicado vermelho (etiquetas pill com ponto).
 - **Tipografia**: Montserrat (títulos, 600–700, tracking apertado), DM Sans (corpo, 400–500).
 - **Layout**: topo fixo com logótipo + navegação em tabs sublinhadas; conteúdo max 1280px; cartões com borda fina, raio 12px, sem sombras pesadas. Rodapé com selo Iberdrola.
 - **Modo claro/escuro**: classe `.dark` em `<html>`, preferência guardada em localStorage.
