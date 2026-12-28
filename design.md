@@ -4,7 +4,7 @@
 - **Cores**: teal `#14A39A` (destaque/primária), cinzento escuro `#33373D` (texto), laranja `#F39222` e azul `#1BA3E0` (secundárias). Gradiente da marca teal→azul→laranja usado em linhas finas e no "raio".
 - **Estados**: Em espera cinzento, Em tratamento amarelo, Em Negociação azul, Adjudicado verde, Não Adjudicado vermelho (etiquetas pill com ponto).
 - **Tipografia**: Montserrat (títulos, 600–700, tracking apertado), DM Sans (corpo, 400–500).
-- **Layout**: topo fixo com logótipo + navegação em tabs sublinhadas; conteúdo max 1280px; cartões com borda fina, raio 12px, sem sombras pesadas. Rodapé com selo Iberdrola.
+- **Layout**: topo fixo com logótipo + navegação em tabs sublinhadas; conteúdo, topo e rodapé ocupam a largura disponível, com margens internas de 16 a 32 px consoante o ecrã; cartões com borda fina, raio 12px, sem sombras pesadas. Rodapé com selo Iberdrola.
 - **Modo claro/escuro**: classe `.dark` em `<html>`, preferência guardada em localStorage.
 - **UX**: confirmações dentro do site (modal), toasts para sucesso/erro, loaders em todos os pedidos, atualização automática a cada 5s.
 - **Pedidos de proposta**: ação secundária na ficha guardada, depois dos botões de edição. Disponível para os três perfis apenas quando o cliente está atribuído ao utilizador atual. A confirmação é feita na própria ficha e indica os dados enviados; sem ligação configurada, a ação fica desativada e explica porquê. Após sucesso, mostra «Pedido Enviado» na ficha, sem abrir outra página. Em caso de falha, mostra uma mensagem em português sem expor o conteúdo devolvido pelo serviço externo.

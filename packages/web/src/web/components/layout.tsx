@@ -52,11 +52,11 @@ export function Layout({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-40 border-b border-border bg-card/85 backdrop-blur-md">
-        <div className="mx-auto flex h-16 max-w-[1320px] items-center gap-4 px-4 sm:px-6">
+        <div className="flex h-16 w-full items-center gap-4 px-4 sm:px-6 2xl:px-8">
           <Link to="/calendario" className="flex shrink-0 items-center">
             <RZLogo className="h-9 sm:h-10" />
           </Link>
-          <nav className="hidden items-stretch gap-0.5 self-stretch min-[1320px]:flex">
+          <nav className="hidden items-stretch gap-0.5 self-stretch 2xl:flex">
             {items.map((n) => {
               const active = loc.startsWith(n.to);
               return (
@@ -101,7 +101,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
             </button>
             <button
               onClick={() => setOpen((o) => !o)}
-              className="grid size-9 place-items-center rounded-lg hover:bg-muted min-[1320px]:hidden"
+              className="grid size-9 place-items-center rounded-lg hover:bg-muted 2xl:hidden"
               aria-label="Menu"
             >
               {open ? <X className="size-5" /> : <Menu className="size-5" />}
@@ -109,7 +109,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
           </div>
         </div>
         {open && (
-          <div className="border-t border-border bg-card px-4 py-3 min-[1320px]:hidden">
+          <div className="border-t border-border bg-card px-4 py-3 2xl:hidden">
             <div className="mb-2 px-2 text-sm">
               <span className="font-semibold">{me.name}</span>{" "}
               <span className="text-muted-foreground">· {ROLE_LABEL[me.role]}</span>
@@ -138,10 +138,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
         )}
       </header>
 
-      <main className="mx-auto w-full max-w-[1320px] flex-1 px-4 py-6 sm:px-6 sm:py-8">{children}</main>
+      <main className="w-full min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-8 2xl:px-8">{children}</main>
 
       <footer className="border-t border-border bg-card">
-        <div className="mx-auto flex max-w-[1320px] flex-col items-center justify-between gap-4 px-4 py-5 sm:flex-row sm:px-6">
+        <div className="flex w-full flex-col items-center justify-between gap-4 px-4 py-5 sm:flex-row sm:px-6 2xl:px-8">
           <div className="text-center text-xs text-muted-foreground sm:text-left">
             <span className="font-display font-bold text-foreground">RZEnergy</span> · Soluções de Energia
             <span className="mx-2">·</span>© {new Date().getFullYear()}
